@@ -3,9 +3,9 @@ import { computed, ref } from 'vue'
 import { PanelRightClose, Plus, Search, Trash2 } from '@lucide/vue'
 import LogoMark from '@/components/brand/LogoMark.vue'
 import AgentAvatar from '@/components/ui/AgentAvatar.vue'
-import { conversationAgents } from '@/lib/conversationAgents'
+import { participantsForConversation } from '@/lib/conversationAgents'
+import { isConversationStreaming } from '@/lib/chatRuntime'
 import { cn } from '@/lib/cn'
-import { getSession } from '@/lib/mockApi'
 import { shortTimeAgo } from '@/lib/format'
 import type { Conversation } from '@/types'
 
@@ -26,9 +26,6 @@ const emit = defineEmits<{
   delete: [conversation: Conversation]
 }>()
 
-const session = getSession()
-const initials = computed(() => session?.user.initials ?? 'RK')
-const avatarUrl = computed(() => session?.user.avatarUrl ?? '/avatar.jpg')
 const search = ref('')
 
 const filtered = computed(() => {
@@ -46,7 +43,7 @@ const emptyMessage = computed(() =>
 )
 
 function agentsFor(conversation: Conversation) {
-  return conversationAgents(conversation)
+  return participantsForConversation(conversation)
 }
 </script>
 
@@ -96,16 +93,48 @@ function agentsFor(conversation: Conversation) {
             type="button"
             :class="
               cn(
-                'flex w-full items-start gap-2.5 rounded-2xl p-2.5 pr-9 text-left transition',
-                activeId === conversation.id ? 'bg-white text-ink' : 'text-ink-soft hover:bg-white/60 hover:text-ink',
+                'flex w-full items-start gap-3 rounded-2xl p-2.5 pr-9 text-left transition',
+                activeId === conversation.id ? 'bg-ink text-white' : 'text-ink-soft hover:bg-white/60 hover:text-ink',
               )
             "
             :aria-current="activeId === conversation.id ? 'true' : undefined"
             @click="emit('select', conversation)"
           >
+            <span class="flex shrink-0 items-start pt-0.5">
+              <span v-if="agentsFor(conversation).length" :class="'flex -space-x-2'">
+                <AgentAvatar
+                  v-for="agent in agentsFor(conversation).slice(0, 3)"
+                  :key="agent.id"
+                  :name="agent.name"
+                  :color="agent.color"
+                  :config="agent.avatarConfig"
+                  size="md"
+                />
+                <span
+                  v-if="agentsFor(conversation).length > 3"
+                  class="flex h-9 w-9 items-center justify-center rounded-full bg-neutral-800 text-[9px] font-bold text-white ring-2 ring-white"
+                >
+                  +{{ agentsFor(conversation).length - 3 }}
+                </span>
+              </span>
+              <span v-else class="flex h-9 w-9 items-center justify-center overflow-hidden rounded-full bg-neutral-100">
+                <img src="/ai-avatar.png" alt="ROOKAR AI" class="h-full w-full object-cover" />
+              </span>
+            </span>
+
             <span class="min-w-0 flex-1">
-              <span class="block truncate text-[12.5px] font-semibold text-ink">{{ conversation.title }}</span>
-              <span class="mt-0.5 block truncate text-[11px] font-normal text-muted">
+              <span
+                :class="[
+                  'block truncate pr-1 text-[12.5px] font-semibold',
+                  activeId === conversation.id ? 'text-white' : 'text-ink',
+                ]"
+              >{{ conversation.title }}</span>
+              <span
+                :class="[
+                  'mt-0.5 block truncate text-[11px] font-normal',
+                  activeId === conversation.id ? 'text-white/65' : 'text-muted',
+                ]"
+              >
                 {{ conversation.preview || 'ยังไม่มีข้อความ' }}
               </span>
 
@@ -122,48 +151,15 @@ function agentsFor(conversation: Conversation) {
                 />
               </div>
 
-              <span class="mt-2.5 flex items-center justify-between gap-2">
-                <span class="flex items-center -space-x-1.5">
-                  <template v-if="agentsFor(conversation).length">
-                    <AgentAvatar
-                      v-for="agent in agentsFor(conversation).slice(0, 4)"
-                      :key="agent.name"
-                      :name="agent.name"
-                      :color="agent.color"
-                      size="sm"
-                    />
-                    <span
-                      v-if="agentsFor(conversation).length > 4"
-                      class="flex h-7 w-7 items-center justify-center rounded-full bg-neutral-800 text-[9.5px] font-bold text-white ring-2 ring-white"
-                    >
-                      +{{ agentsFor(conversation).length - 4 }}
-                    </span>
-                    <span class="flex h-7 w-7 items-center justify-center overflow-hidden rounded-full bg-neutral-200 ring-2 ring-white">
-                      <img :src="avatarUrl" alt="User" class="h-full w-full object-cover" />
-                    </span>
-                  </template>
-                  <template v-else-if="conversation.avatars && conversation.avatars.length">
-                    <span
-                      v-for="(av, idx) in conversation.avatars"
-                      :key="idx"
-                      :class="[
-                        'flex h-7 w-7 items-center justify-center rounded-full text-[10.5px] font-bold text-white',
-                        idx === 0 ? 'bg-[#d97706]' : idx === 1 ? 'bg-[#475569]' : 'bg-black',
-                      ]"
-                    >
-                      {{ av }}
-                    </span>
-                  </template>
-                  <template v-else>
-                    <span class="flex h-7 w-7 items-center justify-center overflow-hidden rounded-full bg-neutral-100">
-                      <img src="/ai-avatar.png" alt="ROOKAR AI" class="h-full w-full object-cover" />
-                    </span>
-                    <span class="flex h-7 w-7 items-center justify-center overflow-hidden rounded-full bg-neutral-200">
-                      <img :src="avatarUrl" alt="User" class="h-full w-full object-cover" />
-                    </span>
-                  </template>
+              <span class="mt-2.5 flex justify-end">
+                <span
+                  v-if="isConversationStreaming(conversation.id)"
+                  class="inline-flex items-center gap-1.5 text-[11px] font-medium text-amber-600"
+                >
+                  <span class="h-1.5 w-1.5 animate-pulse rounded-full bg-amber-500" />
+                  กำลังทำงาน...
                 </span>
-                <span class="text-[11px] font-medium text-muted">
+                <span v-else :class="['text-[11px] font-medium', activeId === conversation.id ? 'text-white/55' : 'text-muted']">
                   {{ shortTimeAgo(conversation.updatedAt) }}
                 </span>
               </span>
@@ -171,7 +167,12 @@ function agentsFor(conversation: Conversation) {
           </button>
           <button
             type="button"
-            class="absolute right-1.5 top-1.5 inline-flex h-7 w-7 items-center justify-center rounded-lg text-faint opacity-0 transition hover:bg-danger-soft hover:text-danger focus-visible:opacity-100 group-hover/conversation:opacity-100"
+            :class="[
+              'absolute right-1.5 top-1.5 inline-flex h-7 w-7 items-center justify-center rounded-lg opacity-0 transition focus-visible:opacity-100 group-hover/conversation:opacity-100',
+              activeId === conversation.id
+                ? 'text-white/45 hover:bg-white/10 hover:text-white'
+                : 'text-faint hover:bg-danger-soft hover:text-danger',
+            ]"
             :aria-label="`ลบแชท ${conversation.title}`"
             title="ลบแชท"
             @click.stop="emit('delete', conversation)"

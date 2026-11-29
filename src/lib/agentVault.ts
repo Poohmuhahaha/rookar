@@ -362,20 +362,43 @@ function localAgents(): AgentProfile[] | null {
 
 export const agentsList = ref<AgentProfile[]>([...DEFAULT_AGENTS])
 
+async function ensureAgentAvatars() {
+  const missing = agentsList.value.filter((agent) => !agent.avatarConfig?.avatarDataUri)
+  if (missing.length === 0) return
+  try {
+    const { agentAvatarDataUri, createDefaultAvatarConfig } = await import('./agentAvatar')
+    for (const agent of missing) {
+      if (agent.avatarConfig) {
+        agent.avatarConfig = {
+          ...agent.avatarConfig,
+          avatarDataUri: agentAvatarDataUri(agent.avatarConfig, agent.name),
+        }
+      } else {
+        agent.avatarConfig = createDefaultAvatarConfig(agent.name, agent.color)
+      }
+    }
+    localStorage.setItem(VAULT_STORAGE_KEY, JSON.stringify(agentsList.value))
+    await persistAgents()
+  } catch {
+    // Keep the silhouette fallback if avatar generation is unavailable.
+  }
+}
+
 export async function hydrateAgents() {
   try {
     const data = await apiFetch<{ agents: AgentProfile[] | null }>('/agents')
     if (data.agents?.length) {
       agentsList.value = normalizeAgents(data.agents)
       localStorage.setItem(VAULT_STORAGE_KEY, JSON.stringify(agentsList.value))
-      return
+    } else {
+      const local = localAgents()
+      agentsList.value = local?.length ? local : [...DEFAULT_AGENTS]
+      await persistAgents()
     }
-    const local = localAgents()
-    agentsList.value = local?.length ? local : [...DEFAULT_AGENTS]
-    await persistAgents()
   } catch {
     agentsList.value = localAgents() ?? [...DEFAULT_AGENTS]
   }
+  await ensureAgentAvatars()
 }
 
 function persistAgents() {
@@ -415,6 +438,7 @@ export function createCustomAgent(newAgent: Omit<AgentProfile, 'id' | 'downloads
   }
   agentsList.value.unshift(agent)
   persistAgents()
+  void ensureAgentAvatars()
   return agent
 }
 

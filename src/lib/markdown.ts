@@ -136,6 +136,9 @@ export function parseMarkdown(content: string): MarkdownBlock[] {
     while (index < lines.length) {
       const nextLine = lines[index].trim()
       if (isSpecialLine(nextLine)) break
+      if (nextLine.includes('|') && index + 1 < lines.length && isTableSeparator(lines[index + 1].trim())) {
+        break
+      }
       paragraph.push(nextLine)
       index += 1
     }

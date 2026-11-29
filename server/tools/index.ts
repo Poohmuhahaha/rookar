@@ -11,13 +11,16 @@ import type { Citation, DataSource } from '../../src/types'
 export type ToolContext = {
   userId: string
   industry?: string | null
+  consultAgent?: (agentId: string, question: string) => Promise<ToolExecution>
 }
 
 export type ToolExecution = {
   summary: string
   data?: unknown
   citations?: Citation[]
+  details?: string
   error?: boolean
+  usage?: { inputTokens: number; outputTokens: number }
 }
 
 export type AgentTool = {
@@ -464,6 +467,28 @@ export const AGENT_TOOLS: AgentTool[] = [
           quickPrompts: profile.sample.quickPrompts,
         },
       }
+    },
+  },
+  {
+    name: 'consult_agent',
+    label: 'ปรึกษา Agent',
+    description: 'ถามข้อมูลหรือขอความเห็นจาก Agent อื่นในทีม เมื่อต้องการความเชี่ยวชาญต่างสาขา หรือข้อมูลที่คุณไม่มี',
+    parameters: {
+      type: 'object',
+      properties: {
+        agentId: { type: 'string', description: 'id ของ Agent ที่ต้องการปรึกษา จากรายการทีมที่ให้ไว้' },
+        question: { type: 'string', description: 'คำถามที่ต้องการถาม Agent คนนั้น ระบุบริบทให้ชัดเจน' },
+      },
+      required: ['agentId', 'question'],
+      additionalProperties: false,
+    },
+    async execute(args, context) {
+      if (!context.consultAgent) return errorResult('ยังไม่มี Agent อื่นให้ปรึกษาในขณะนี้')
+      const agentId = typeof args.agentId === 'string' ? args.agentId.trim() : ''
+      const question = typeof args.question === 'string' ? args.question.trim() : ''
+      if (!agentId || !question) return errorResult('ต้องระบุ agentId และ question')
+      if (question.length > 2000) return errorResult('คำถามยาวเกินไป')
+      return context.consultAgent(agentId, question)
     },
   },
 ]

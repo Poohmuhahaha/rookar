@@ -1,6 +1,7 @@
 import { Hono } from 'hono'
 import { streamAnswer, type ChatContext } from '../services/ai'
 import { checkAiQuota, recordAiUsage } from '../services/aiUsage'
+import { planChatResponse } from '../services/chatPlanner'
 import { linkMessageMedia, loadChatImages, MediaError, type ChatImage } from '../services/media'
 import { profileForUser } from '../services/sources'
 import { clientIp, enforceRateLimit } from '../security'
@@ -16,13 +17,39 @@ type ChatBody = {
   industry?: string
   language?: string
   specialistRole?: string
+  agentId?: string
   agentIds?: string[]
+  teamMode?: boolean
+  teamAgentIds?: string[]
+  handoff?: { fromAgentId?: string; fromAgentName?: string; messageCount?: number } | null
   history?: { role?: string; content?: string }[]
   attachment?: { name?: string; content?: string } | null
   conversationId?: string
   mediaIds?: string[]
   messageId?: string
 }
+
+chatRoutes.post('/plan', async (c) => {
+  const user = c.get('user')
+  const body = await c.req.json().catch(() => null) as {
+    question?: string
+    agentIds?: string[]
+    language?: string
+  } | null
+  const question = body?.question?.trim() ?? ''
+  if (!question) return c.json({ error: 'กรุณาพิมพ์คำถาม' }, 400)
+  if (question.length > 4000) return c.json({ error: 'คำถามยาวเกินไป' }, 413)
+  const agentIds = Array.isArray(body?.agentIds)
+    ? [...new Set(body.agentIds.filter((id): id is string => typeof id === 'string' && /^[A-Za-z0-9_-]{1,100}$/.test(id)))].slice(0, 8)
+    : []
+  const plan = await planChatResponse(
+    user.id,
+    question,
+    agentIds,
+    body?.language === 'en' ? 'en' : 'th',
+  )
+  return c.json({ plan })
+})
 
 chatRoutes.post('/stream', async (c) => {
   const user = c.get('user')
@@ -64,6 +91,24 @@ chatRoutes.post('/stream', async (c) => {
   const agentIds = Array.isArray(body?.agentIds)
     ? body.agentIds.filter((id): id is string => typeof id === 'string').slice(0, 8)
     : []
+  const rawAgentId = typeof body?.agentId === 'string' ? body.agentId.trim() : ''
+  const agentId = /^[A-Za-z0-9_-]{1,100}$/.test(rawAgentId) ? rawAgentId : undefined
+  const teamMode = body?.teamMode === true
+  const teamAgentIds = Array.isArray(body?.teamAgentIds)
+    ? [...new Set(body.teamAgentIds.filter((id): id is string => typeof id === 'string' && /^[A-Za-z0-9_-]{1,100}$/.test(id)))].slice(0, 8)
+    : []
+  const rawHandoff = body?.handoff
+  const handoff = rawHandoff && typeof rawHandoff.fromAgentName === 'string' && rawHandoff.fromAgentName.trim()
+    ? {
+      fromAgentId: typeof rawHandoff.fromAgentId === 'string' && /^[A-Za-z0-9_-]{1,100}$/.test(rawHandoff.fromAgentId)
+        ? rawHandoff.fromAgentId
+        : undefined,
+      fromAgentName: rawHandoff.fromAgentName.trim().slice(0, 120),
+      messageCount: typeof rawHandoff.messageCount === 'number'
+        ? Math.max(0, Math.min(200, Math.round(rawHandoff.messageCount)))
+        : undefined,
+    }
+    : null
   const history = Array.isArray(body?.history)
     ? body.history
       .filter((entry) => (entry?.role === 'user' || entry?.role === 'assistant') && typeof entry.content === 'string')
@@ -117,7 +162,11 @@ chatRoutes.post('/stream', async (c) => {
     industry,
     language: body?.language === 'en' ? 'en' : 'th',
     specialistRole,
+    agentId,
     agentIds,
+    teamMode,
+    teamAgentIds,
+    handoff,
     history,
     attachment,
     images,

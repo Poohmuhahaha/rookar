@@ -215,6 +215,8 @@ export interface ChatMessage {
   specialistRole?: 'finance' | 'market' | 'strategy' | 'planning' | 'general'
   agentNames?: string[]
   answeredBy?: string
+  agentId?: string
+  agentColor?: string
   toolEvents?: AiToolEvent[]
   actionPlan?: { id: string; text: string; done: boolean }[]
   mediaIds?: string[]
@@ -231,6 +233,11 @@ export interface Conversation {
   thumbnail?: string
   avatars?: string[]
   agentNames?: string[]
+  agentId?: string
+  agentName?: string
+  agentColor?: string
+  agentIds?: string[]
+  isGroup?: boolean
   specialistRole?: SpecialistType
   messages: ChatMessage[]
 }
@@ -241,6 +248,7 @@ export interface AiToolEvent {
   label?: string
   status?: 'running' | 'done' | 'error'
   summary?: string
+  details?: string
 }
 
 export interface AiStreamEvent {
@@ -301,11 +309,62 @@ export interface AgentExpertiseLogic {
   benchmarkScore: AgentBenchmarkScore
 }
 
+export type AgentMemoryScope = 'agent' | 'chat'
+
+export interface AgentMemory {
+  id: string
+  agentId: string
+  scope: AgentMemoryScope
+  conversationId?: string | null
+  content: string
+  source: string
+  createdAt: string
+  updatedAt: string
+}
+
+export type ChatPlanMode = 'single' | 'combined' | 'individual'
+
+export interface ChatPlan {
+  mode: ChatPlanMode
+  agentIds: string[]
+  leadAgentId?: string
+  source?: 'ai' | 'fallback'
+}
+
+export interface ChatHandoff {
+  fromAgentId?: string
+  fromAgentName: string
+  messageCount?: number
+}
+
+export interface AgentAvatarConfig {
+  seed?: string
+  head?: string
+  face?: string
+  facialHair?: string | null
+  accessories?: string | null
+  skinColor?: string
+  clothingColor?: string
+  headContrastColor?: string
+  backgroundColor?: string
+  avatarDataUri?: string
+}
+
+export interface AgentFile {
+  id: string
+  agentId: string
+  title: string
+  mimeType: string
+  sizeBytes: number
+  createdAt: string
+}
+
 export interface AgentProfile {
   id: string
   name: string
   role: string
   avatar?: string
+  avatarConfig?: AgentAvatarConfig
   icon?: string
   color: string
   personality: AgentPersonality

@@ -6,9 +6,13 @@ import { env } from '../env'
 import { getDashboard } from './dashboard'
 import { industryWithData, listSources, profileForUser } from './sources'
 import { getMacroBenchmark } from './macro'
+import { loadAgentMemoryContext } from './agentMemories'
+import { loadAgentFileContext } from './agentFiles'
 import { estimateTokens, getAiLimits } from './aiUsage'
 import { runToolCallingAgent } from './toolCalling'
 import type { ChatImage } from './media'
+import type { ToolContext, ToolExecution } from '../tools'
+import type { ChatHandoff } from '../../src/types'
 
 type Answer = { content: string; citations: Citation[] }
 
@@ -20,7 +24,12 @@ export type ChatContext = {
   industry?: string | null
   language?: 'th' | 'en'
   specialistRole?: SpecialistType
+  agentId?: string
   agentIds?: string[]
+  teamMode?: boolean
+  teamAgentIds?: string[]
+  handoff?: ChatHandoff | null
+  allowConsultation?: boolean
   history?: ChatHistoryEntry[]
   attachment?: ChatAttachment | null
   images?: ChatImage[]
@@ -127,6 +136,35 @@ async function loadAgents(userId: string, ids: string[]): Promise<AgentProfile[]
   }
 }
 
+async function loadEnabledAgents(userId: string): Promise<AgentProfile[]> {
+  const row = await db.query<{ data_json: string }>('SELECT data_json FROM user_agents WHERE user_id = ?').get(userId)
+  if (!row) return []
+  try {
+    return (JSON.parse(row.data_json) as AgentProfile[])
+      .filter((agent) => agent.enabled !== false)
+      .slice(0, 12)
+  } catch {
+    return []
+  }
+}
+
+function specialistForAgentCategory(category?: AgentProfile['category']): SpecialistType {
+  switch (category) {
+    case 'finance':
+      return 'finance'
+    case 'market':
+    case 'marketing':
+      return 'market'
+    case 'strategy':
+      return 'strategy'
+    case 'operations':
+    case 'community':
+      return 'planning'
+    default:
+      return 'general'
+  }
+}
+
 const specialistInstructions: Record<SpecialistType, string> = {
   general: 'ตอบในฐานะผู้ช่วยภาพรวมธุรกิจ เชื่อมโยงยอดขาย ต้นทุน กำไร และบริบทอุตสาหกรรมเข้าด้วยกัน',
   finance: 'โฟกัสการเงินและต้นทุน: โครงสร้างต้นทุน, Gross Margin, Break-even, กระแสเงินสด และจุดรั่วไหลของค่าใช้จ่าย',
@@ -218,7 +256,16 @@ async function buildSystemPrompt(userId: string, context: ChatContext): Promise<
   const business = await getBusiness(userId)
   const sources = await listSources(userId)
   const snapshots = await loadSourceSnapshots(userId, resolvedIndustry)
-  const agents = await loadAgents(userId, context.agentIds ?? [])
+  const assignedAgent = context.agentId
+    ? (await loadAgents(userId, [context.agentId]))[0] ?? null
+    : null
+  const agents = assignedAgent ? [] : await loadAgents(userId, context.agentIds ?? [])
+  const allowedTeamIds = context.teamAgentIds?.length ? new Set(context.teamAgentIds) : null
+  const teamAgents = context.agentId && context.allowConsultation !== false
+    ? (await loadEnabledAgents(userId)).filter((agent) =>
+      agent.id !== context.agentId && (!allowedTeamIds || allowedTeamIds.has(agent.id)),
+    )
+    : []
   const specialist = context.specialistRole ?? 'general'
   const macro = await maybeMacroContext(context.question)
 
@@ -297,7 +344,49 @@ async function buildSystemPrompt(userId: string, context: ChatContext): Promise<
 
   sections.push(`=== บทบาทผู้เชี่ยวชาญที่เลือก ===\n${specialistInstructions[specialist] ?? specialistInstructions.general}`)
 
-  if (agents.length > 0) {
+  if (assignedAgent) {
+    sections.push(
+      [
+        '=== Agent ประจำแชท ===',
+        `[${assignedAgent.name} — ${assignedAgent.role}]`,
+        `บุคลิก: ${assignedAgent.personalityLabel}`,
+        assignedAgent.systemPrompt,
+        'ตอบในฐานะ Agent คนนี้เท่านั้น รักษาบุคลิกและมุมมองของ Agent นี้ตลอดบทสนทนา',
+      ].join('\n'),
+    )
+    const memory = await loadAgentMemoryContext(userId, assignedAgent.id, context.conversationId)
+    if (memory) sections.push(memory)
+    const files = await loadAgentFileContext(userId, assignedAgent.id)
+    if (files) sections.push(files)
+    if (context.handoff) {
+      const recent = (context.history ?? [])
+        .slice(-6)
+        .map((entry) => `${entry.role === 'user' ? 'ผู้ใช้' : context.handoff?.fromAgentName ?? 'Agent ก่อนหน้า'}: ${entry.content.replace(/\s+/g, ' ').slice(0, 600)}`)
+        .join('\n')
+      sections.push(
+        [
+          '=== การส่งต่อบทสนทนา ===',
+          `ก่อนหน้านี้ผู้ใช้คุยกับ ${context.handoff.fromAgentName} และเพิ่งเปลี่ยนมาเป็น ${assignedAgent.name}`,
+          'ให้อ่านบริบทจากประวัติด้านล่างและสานต่องานเดิม ไม่ต้องเริ่มบทสนทนาใหม่ ถ้าผู้ใช้พูดถึงสิ่งที่คุยไว้ก่อนหน้า ให้ถือว่าหมายถึงบริบทนั้น',
+          recent,
+        ].join('\n'),
+      )
+    }
+    if (teamAgents.length > 0) {
+      sections.push(
+        [
+          context.teamMode
+            ? '=== โหมดทีม: คุณเป็น Lead Agent ==='
+            : '=== ทีม Agent ที่คุณสามารถปรึกษา ===',
+          ...teamAgents.map((agent) => `- id: ${agent.id} | ${agent.name} — ${agent.role}`),
+          context.teamMode
+            ? 'คุณเป็น Lead Agent ของแชททีมนี้ ต้องประสานงานกับสมาชิกที่เหมาะสมก่อนตอบ ถ้างานต้องใช้ข้อมูลต่างสาขา ให้ consult_agent แล้วนำคำตอบมารวมเป็นคำตอบเดียวที่ cohesive'
+            : 'ถ้าคำตอบต้องใช้ข้อมูลต่างสาขา ข้อมูลที่คุณไม่มี หรือคุณไม่มั่นใจ ให้เรียก tool consult_agent เพื่อถาม Agent ที่เหมาะสมก่อนตอบ',
+          'ใช้ consult_agent เท่าที่จำเป็น ไม่ต้องถามทุกคำถาม และต้องสรุปคำตอบกลับมาเป็นคำตอบเดียว',
+        ].join('\n'),
+      )
+    }
+  } else if (agents.length > 0) {
     sections.push(
       [
         '=== ทีม Agent ที่ผู้ใช้เปิดใช้งาน ===',
@@ -533,6 +622,80 @@ ${focus}`,
   }
 }
 
+type ConsultInput = {
+  userId: string
+  sourceAgentId: string
+  targetAgentId: string
+  question: string
+  industry?: string | null
+  language: 'th' | 'en'
+  plan?: string | null
+  conversationId?: string
+}
+
+async function consultAgentAnswer(input: ConsultInput): Promise<ToolExecution> {
+  if (input.targetAgentId === input.sourceAgentId) {
+    return { summary: 'ไม่สามารถปรึกษาตัวเองได้', error: true }
+  }
+  const target = (await loadAgents(input.userId, [input.targetAgentId]))[0]
+  if (!target) return { summary: 'ไม่พบ Agent ที่ต้องการปรึกษา หรือ Agent ถูกปิดใช้งาน', error: true }
+  const source = (await loadEnabledAgents(input.userId)).find((agent) => agent.id === input.sourceAgentId)
+
+  let content = ''
+  const citations: Citation[] = []
+  const usage = { inputTokens: 0, outputTokens: 0 }
+  try {
+    for await (const event of streamAnswer(input.userId, {
+      question: input.question,
+      industry: input.industry,
+      language: input.language,
+      specialistRole: specialistForAgentCategory(target.category),
+      agentId: target.id,
+      conversationId: input.conversationId,
+      plan: input.plan,
+      allowConsultation: false,
+    })) {
+      if (event.type === 'token') content += event.value ?? ''
+      else if (event.type === 'usage' && event.usage) {
+        usage.inputTokens += event.usage.inputTokens
+        usage.outputTokens += event.usage.outputTokens
+      } else if (event.type === 'citation' && event.citation) {
+        citations.push(event.citation)
+      }
+    }
+  } catch (error) {
+    return {
+      summary: error instanceof Error ? error.message : 'Agent ที่ปรึกษาไม่สามารถตอบได้',
+      error: true,
+      usage,
+    }
+  }
+  const answer = content.trim()
+  const summary = answer
+    ? `${target.name}: ${answer.slice(0, 1800)}`
+    : `${target.name} ไม่ได้ให้คำตอบ`
+  return {
+    summary,
+    details: [
+      `${source?.name ?? 'Lead Agent'} ถาม ${target.name} (${target.role})`,
+      '',
+      'คำถาม:',
+      input.question,
+      '',
+      'คำตอบ:',
+      answer || '—',
+    ].join('\n').slice(0, 12000),
+    data: {
+      agentId: target.id,
+      agentName: target.name,
+      role: target.role,
+      answer,
+    },
+    citations,
+    usage,
+  }
+}
+
 export async function* streamAnswer(userId: string, context: ChatContext): AsyncGenerator<AiStreamEvent> {
   const resolvedIndustry = await industryWithData(userId, context.industry)
   const resolvedContext: ChatContext = { ...context, industry: resolvedIndustry }
@@ -545,9 +708,19 @@ export async function* streamAnswer(userId: string, context: ChatContext): Async
     if (context.specialistRole && context.specialistRole !== 'general') {
       prefix.push(`โหมดผู้เชี่ยวชาญ: ${specialistLabel(context.specialistRole)}`)
     }
-    const agents = await loadAgents(userId, context.agentIds ?? [])
-    if (agents.length > 0) {
-      prefix.push(`ทีม Agent ที่เกี่ยวข้อง: ${agents.map((agent) => `${agent.name} (${agent.role})`).join(', ')}`)
+    const assignedAgent = context.agentId
+      ? (await loadAgents(userId, [context.agentId]))[0] ?? null
+      : null
+    if (assignedAgent) {
+      prefix.push(`Agent ประจำแชท: ${assignedAgent.name} (${assignedAgent.role})`)
+      if (context.handoff) {
+        prefix.push(`ส่งต่อบทสนทนาจาก ${context.handoff.fromAgentName}`)
+      }
+    } else {
+      const agents = await loadAgents(userId, context.agentIds ?? [])
+      if (agents.length > 0) {
+        prefix.push(`ทีม Agent ที่เกี่ยวข้อง: ${agents.map((agent) => `${agent.name} (${agent.role})`).join(', ')}`)
+      }
     }
     if (context.attachment) {
       prefix.push(summarizeAttachment(context.attachment))
@@ -584,6 +757,19 @@ export async function* streamAnswer(userId: string, context: ChatContext): Async
 
   const limits = getAiLimits(context.plan)
   const systemPrompt = await buildSystemPrompt(userId, resolvedContext)
+  const toolContext: ToolContext = { userId, industry: resolvedIndustry }
+  if (context.agentId && context.allowConsultation !== false) {
+    toolContext.consultAgent = (targetAgentId, question) => consultAgentAnswer({
+      userId,
+      sourceAgentId: context.agentId!,
+      targetAgentId,
+      question,
+      industry: resolvedIndustry,
+      language: context.language === 'en' ? 'en' : 'th',
+      plan: context.plan,
+      conversationId: context.conversationId,
+    })
+  }
   const history = (context.history ?? [])
     .filter((entry) => entry.content.trim())
     .slice(-12)
@@ -602,11 +788,12 @@ export async function* streamAnswer(userId: string, context: ChatContext): Async
     systemPrompt,
     question: context.question,
     history,
-    context: { userId, industry: resolvedIndustry },
+    context: toolContext,
     sessionId,
     signal: context.signal,
     maxOutputTokens: limits.maxOutputTokens,
     images: context.images,
+    allowConsultation: context.allowConsultation !== false,
   })) {
     yield event
   }

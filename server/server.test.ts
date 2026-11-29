@@ -340,7 +340,9 @@ describe('ROOKAR API', () => {
       question: 'ช่วยวิเคราะห์ไฟล์นี้ต่อจากบทสนทนาก่อนหน้า',
       industry: 'fnb',
       specialistRole: 'finance',
+      agentId: 'agent_cfo',
       agentIds: ['agent_cfo'],
+      handoff: { fromAgentId: 'cmo-official', fromAgentName: 'ลลิตา (CMO Agent)', messageCount: 3 },
       history: [
         { role: 'user', content: 'ต้นทุนหลักคืออะไร' },
         { role: 'assistant', content: 'ต้นทุนหลักคือวัตถุดิบ' },
@@ -351,6 +353,14 @@ describe('ROOKAR API', () => {
     const text = await response.text()
     expect(text).toContain('"type":"token"')
     expect(text).toContain('"type":"done"')
+    const content = text
+      .trim()
+      .split('\n')
+      .map((line) => JSON.parse(line) as { type?: string; value?: string })
+      .filter((event) => event.type === 'token')
+      .map((event) => event.value ?? '')
+      .join('')
+    expect(content).toContain('Agent ประจำแชท:')
   })
 
   it('accepts chat images, links them to the message, and validates ownership', async () => {
@@ -410,6 +420,85 @@ describe('ROOKAR API', () => {
       }),
     })
     expect(blocked.status).toBe(400)
+  })
+
+  it('stores, lists, and deletes agent memories', async () => {
+    const create = await jsonRequest('/api/agents/agent_cfo/memories', {
+      content: 'เป้าหมายหลักของร้านคือเพิ่มกำไร 10% ภายใน 6 เดือน',
+      scope: 'agent',
+    })
+    expect(create.status).toBe(201)
+    const created = await create.json() as { memory: { id: string; scope: string; content: string } }
+    expect(created.memory.scope).toBe('agent')
+    expect(created.memory.content).toContain('เพิ่มกำไร')
+
+    const chatCreate = await jsonRequest('/api/agents/agent_cfo/memories', {
+      content: 'ในแชทนี้ให้โฟกัสต้นทุนวัตถุดิบ',
+      scope: 'chat',
+      conversationId: 'conv_memory_test',
+    })
+    expect(chatCreate.status).toBe(201)
+    const chatMemory = await chatCreate.json() as { memory: { id: string; scope: string; conversationId: string } }
+    expect(chatMemory.memory.scope).toBe('chat')
+    expect(chatMemory.memory.conversationId).toBe('conv_memory_test')
+
+    const { loadAgentMemoryContext } = await import('./services/agentMemories')
+    const promptMemory = await loadAgentMemoryContext(userId, 'agent_cfo', 'conv_memory_test')
+    expect(promptMemory).toContain('เพิ่มกำไร')
+    expect(promptMemory).toContain('[แชทนี้]')
+
+    const list = await app.request('/api/agents/agent_cfo/memories', { headers: { Cookie: cookie } })
+    expect(list.status).toBe(200)
+    const listed = await list.json() as { memories: { id: string; scope: string }[] }
+    expect(listed.memories.some((memory) => memory.id === created.memory.id)).toBe(true)
+    expect(listed.memories.some((memory) => memory.id === chatMemory.memory.id)).toBe(true)
+
+    const removeChat = await app.request(`/api/agents/agent_cfo/memories/${chatMemory.memory.id}`, {
+      method: 'DELETE',
+      headers: { Cookie: cookie, Origin: 'http://localhost:5173' },
+    })
+    expect(removeChat.status).toBe(200)
+    const removeAgent = await app.request(`/api/agents/agent_cfo/memories/${created.memory.id}`, {
+      method: 'DELETE',
+      headers: { Cookie: cookie, Origin: 'http://localhost:5173' },
+    })
+    expect(removeAgent.status).toBe(200)
+
+    const after = await app.request('/api/agents/agent_cfo/memories', { headers: { Cookie: cookie } })
+    const afterList = await after.json() as { memories: { id: string }[] }
+    expect(afterList.memories.some((memory) => memory.id === created.memory.id)).toBe(false)
+  })
+
+  it('uploads text knowledge files for an agent and loads them into context', async () => {
+    const form = new FormData()
+    form.set('file', new File([
+      'เมนู,ราคา,ต้นทุน\nลาเต้,85,32\nอเมริกาโน่,70,24\n',
+    ], 'menu-margin.csv', { type: 'text/csv' }))
+    const upload = await app.request('/api/agents/agent_cfo/files', {
+      method: 'POST',
+      headers: { Cookie: cookie, Origin: 'http://localhost:5173' },
+      body: form,
+    })
+    expect(upload.status).toBe(201)
+    const created = await upload.json() as { file: { id: string; title: string; sizeBytes: number } }
+    expect(created.file.title).toBe('menu-margin.csv')
+    expect(created.file.sizeBytes).toBeGreaterThan(0)
+
+    const list = await app.request('/api/agents/agent_cfo/files', { headers: { Cookie: cookie } })
+    expect(list.status).toBe(200)
+    const listed = await list.json() as { files: { id: string; title: string }[] }
+    expect(listed.files.some((file) => file.id === created.file.id)).toBe(true)
+
+    const { loadAgentFileContext } = await import('./services/agentFiles')
+    const context = await loadAgentFileContext(userId, 'agent_cfo')
+    expect(context).toContain('menu-margin.csv')
+    expect(context).toContain('ลาเต้')
+
+    const remove = await app.request(`/api/agents/agent_cfo/files/${created.file.id}`, {
+      method: 'DELETE',
+      headers: { Cookie: cookie, Origin: 'http://localhost:5173' },
+    })
+    expect(remove.status).toBe(200)
   })
 
   it('blocks cross-origin auth requests and non-JSON bodies', async () => {

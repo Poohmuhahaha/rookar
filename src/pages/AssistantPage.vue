@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { useRouter, useSearch } from '@tanstack/vue-router'
 import { useQuery, useQueryClient } from '@tanstack/vue-query'
 import {
@@ -40,18 +40,20 @@ import ChatBubble from '@/components/features/ChatBubble.vue'
 import ChatHistory from '@/components/features/ChatHistory.vue'
 import AgentAvatar from '@/components/ui/AgentAvatar.vue'
 import MobileNavButton from '@/components/layout/MobileNavButton.vue'
-import { conversationAgents } from '@/lib/conversationAgents'
+import { agentForConversation, agentsForConversation, participantsForConversation, resolveAgentByIdOrName, specialistForAgent } from '@/lib/conversationAgents'
 import WelcomeMark from '@/components/brand/WelcomeMark.vue'
 import AgentVaultModal from '@/components/features/AgentVaultModal.vue'
-import { agentsList, isAgentAllowedInChat } from '@/lib/agentVault'
+const AgentAvatarBuilder = defineAsyncComponent(() => import('@/components/features/AgentAvatarBuilder.vue'))
+import { agentsList, isAgentAllowedInChat, updateAgent } from '@/lib/agentVault'
 import { getIndustryProfile } from '@/lib/industries'
 import { industryFocus } from '@/lib/industryFocus'
 import { locale } from '@/lib/i18n'
-import { createConversation, createMessage, getConversations, getSession, listSources, saveConversations, streamAiReply } from '@/lib/mockApi'
+import { createConversation, getConversations, getSession, listSources, planChatReply, saveConversations } from '@/lib/mockApi'
+import { isConversationStreaming, startConversationRun, stopConversationStream } from '@/lib/chatRuntime'
 import { formatNumber, timeAgo } from '@/lib/format'
 import { useToast } from '@/lib/toast'
 import { deleteMedia, uploadImage, type MediaDto } from '@/lib/media'
-import type { ChatMessage, Conversation, SpecialistType } from '@/types'
+import type { AgentProfile, ChatHandoff, ChatMessage, Conversation, SpecialistType } from '@/types'
 
 const router = useRouter()
 const routeSearch = useSearch({ from: '/app/assistant' })
@@ -79,10 +81,10 @@ const attachedImages = ref<MediaDto[]>([])
 const imageUploading = ref(false)
 const fileInput = ref<HTMLInputElement | null>(null)
 let attachmentGeneration = 0
-const isStreaming = ref(false)
+const isStreaming = computed(() => isConversationStreaming(activeId.value))
+const planningChats = reactive(new Set<string>())
+const isPlanning = computed(() => activeId.value ? planningChats.has(activeId.value) : false)
 const isListening = ref(false)
-const stopRequested = ref(false)
-let streamController: AbortController | null = null
 const contextOpen = ref(false)
 const historyOpen = ref(false)
 const showAgentVault = ref(false)
@@ -99,9 +101,6 @@ function openVaultGeneral() {
 }
 
 const activeAgents = computed(() => agentsList.value.filter((a) => a.enabled))
-const activeBoardroomAgents = computed(() => {
-  return agentsList.value.filter((agent) => isAgentAllowedInChat(agent, activeId.value))
-})
 const historyCollapsed = ref(localStorage.getItem('rookar.assistant.history-collapsed') === '1')
 const historyPanelWidth = ref(332)
 
@@ -128,8 +127,37 @@ const totalRows = computed(() => (sources.value ?? []).reduce((sum, source) => s
 
 type SpecialistRole = 'all' | 'finance' | 'market' | 'strategy' | 'planning'
 
-const activeSpecialist = ref<SpecialistRole | null>(null)
-const roleModalOpen = ref(false)
+const activeAgentId = ref<string | null>(null)
+const activeGroupIds = ref<string[]>([])
+const activeAgent = computed(() => resolveAgentByIdOrName(activeAgentId.value))
+const activeGroupAgents = computed(() =>
+  activeGroupIds.value
+    .map((id) => resolveAgentByIdOrName(id))
+    .filter((agent): agent is AgentProfile => Boolean(agent)),
+)
+const isGroupChat = computed(() => activeGroupAgents.value.length > 1)
+const activeChatAgents = computed(() => isGroupChat.value ? activeGroupAgents.value : activeAgent.value ? [activeAgent.value] : [])
+const activeAgentUsable = computed(() =>
+  activeChatAgents.value.length > 0 &&
+  activeChatAgents.value.every((agent) => agent.enabled && isAgentAllowedInChat(agent, activeId.value)),
+)
+const showAgentGate = computed(() =>
+  !historyPending.value &&
+  !activeAgent.value &&
+  !isGroupChat.value &&
+  messages.value.length === 0,
+)
+const groupPickerMode = ref(false)
+const pendingGroupIds = ref<string[]>([])
+const pendingHandoff = ref<ChatHandoff | null>(null)
+const avatarBuilderOpen = ref(false)
+const avatarBuilderAgent = ref<AgentProfile | null>(null)
+const activeSpecialist = computed<SpecialistRole | null>(() => {
+  if (!activeAgent.value) return null
+  const specialist = specialistForAgent(activeAgent.value)
+  return specialist === 'general' ? 'all' : specialist
+})
+const agentPickerOpen = ref(false)
 const chatPickerOpen = ref(false)
 let ignoreNextChatReset = false
 
@@ -141,60 +169,209 @@ const specialistRoles = [
   { id: 'planning' as const, label: 'แผนธุรกิจ (Planning)', icon: Rocket, desc: 'จัดทำ Action Plan ปฏิบัติการ 30 วัน' },
 ]
 
-function roleFromConversation(role?: SpecialistType): SpecialistRole {
-  return role === 'finance' || role === 'market' || role === 'strategy' || role === 'planning' ? role : 'all'
+function roleForAgent(agent: AgentProfile | null | undefined): SpecialistType {
+  return specialistForAgent(agent)
 }
 
-function roleForConversation(role: SpecialistRole | null): SpecialistType {
-  return role && role !== 'all' ? role : 'general'
+async function planRunAgents(question: string, agents: AgentProfile[]) {
+  if (agents.length <= 1) {
+    return { runAgents: agents, teamMode: false, teamAgentIds: undefined as string[] | undefined }
+  }
+  const plan = await planChatReply(question, agents.map((agent) => agent.id), locale.value).catch(() => null)
+  const byId = new Map(agents.map((agent) => [agent.id, agent]))
+  const selected = plan?.agentIds
+    .map((id) => byId.get(id))
+    .filter((agent): agent is AgentProfile => Boolean(agent)) ?? []
+  const lead = (plan?.leadAgentId ? byId.get(plan.leadAgentId) : selected[0]) ?? agents[0]
+  if (!plan || selected.length === 0) {
+    return { runAgents: [lead], teamMode: true, teamAgentIds: agents.map((agent) => agent.id) }
+  }
+  if (plan.mode === 'individual' && selected.length > 1) {
+    return { runAgents: selected, teamMode: false, teamAgentIds: undefined }
+  }
+  if (plan.mode === 'combined' && selected.length > 1) {
+    return { runAgents: [lead], teamMode: true, teamAgentIds: selected.map((agent) => agent.id) }
+  }
+  return { runAgents: [lead], teamMode: false, teamAgentIds: undefined }
 }
 
-function pickLeadAgent(question: string, specialist: SpecialistType) {
-  const enabled = activeBoardroomAgents.value.filter((agent) => agent.enabled)
-  if (enabled.length === 0) return null
+function setConversationAgent(conversation: Conversation, agent: AgentProfile) {
+  conversation.agentId = agent.id
+  conversation.agentName = agent.name
+  conversation.agentColor = agent.color
+  conversation.agentIds = undefined
+  conversation.isGroup = false
+  conversation.specialistRole = roleForAgent(agent)
+  conversation.agentNames = [agent.name]
+}
 
-  const categoryBySpecialist: Record<SpecialistType, string | null> = {
-    finance: 'finance',
-    market: 'market',
-    strategy: 'strategy',
-    planning: 'operations',
-    general: null,
-  }
-  const targetCategory = categoryBySpecialist[specialist]
-  if (targetCategory) {
-    const match = enabled.find((agent) => agent.category === targetCategory)
-    if (match) return match
-  }
+function setConversationAgents(conversation: Conversation, agents: AgentProfile[]) {
+  const first = agents[0]
+  if (!first) return
+  conversation.agentId = first.id
+  conversation.agentName = first.name
+  conversation.agentColor = first.color
+  conversation.agentIds = agents.map((agent) => agent.id)
+  conversation.isGroup = agents.length > 1
+  conversation.specialistRole = roleForAgent(first)
+  conversation.agentNames = agents.map((agent) => agent.name)
+}
 
-  const normalized = question.toLowerCase()
-  const keywordCategories: { category: string; keywords: string[] }[] = [
-    { category: 'finance', keywords: ['ต้นทุน', 'กำไร', 'เงินสด', 'margin', 'cfo', 'การเงิน'] },
-    { category: 'market', keywords: ['ตลาด', 'gdp', 'เศรษฐกิจ', 'เงินเฟ้อ', 'คู่แข่ง', 'cmo'] },
-    { category: 'strategy', keywords: ['ราคา', 'เมนู', 'โปรโมชัน', 'bundle', 'pricing'] },
-    { category: 'operations', keywords: ['แผน', 'ปฏิบัติการ', 'กระบวนการ', 'ทีมงาน', 'operation'] },
-  ]
-  for (const item of keywordCategories) {
-    if (item.keywords.some((keyword) => normalized.includes(keyword))) {
-      const match = enabled.find((agent) => agent.category === item.category)
-      if (match) return match
+function openAgentPicker() {
+  groupPickerMode.value = isGroupChat.value
+  pendingGroupIds.value = isGroupChat.value ? [...activeGroupIds.value] : []
+  agentPickerOpen.value = true
+}
+
+function manageAgents() {
+  agentPickerOpen.value = false
+  openVaultGeneral()
+}
+
+function selectAgent(agent: AgentProfile) {
+  if (!isAgentAllowedInChat(agent, activeId.value)) {
+    toast.error('Agent ไม่พร้อมใช้งาน', 'Agent นี้ไม่ได้รับอนุญาตในแชทนี้')
+    return
+  }
+  const previous = activeAgent.value
+  if (activeId.value && previous && previous.id !== agent.id && messages.value.some((message) => message.content.trim())) {
+    pendingHandoff.value = {
+      fromAgentId: previous.id,
+      fromAgentName: previous.name,
+      messageCount: messages.value.filter((message) => message.content.trim()).length,
     }
   }
-  return enabled[0]
+  activeAgentId.value = agent.id
+  activeGroupIds.value = []
+  pendingGroupIds.value = []
+  agentPickerOpen.value = false
+  if (activeId.value) {
+    const conversation = history.value.find((item) => item.id === activeId.value)
+    if (conversation) {
+      setConversationAgent(conversation, agent)
+      syncConversation(conversation.id)
+    }
+  }
+  nextTick(() => composerEl.value?.focus())
 }
 
-function roleLabel(role?: SpecialistType) {
-  return specialistRoles.find((item) => item.id === roleFromConversation(role))?.label ?? 'ภาพรวม (All)'
+function assignAgentToChats(agentId: string, chatIds: string[]) {
+  const agent = agentsList.value.find((item) => item.id === agentId && item.enabled)
+  if (!agent) {
+    toast.error('Agent ไม่พร้อมใช้งาน', 'เปิดใช้งาน Agent ก่อน assign')
+    return
+  }
+  const targets = chatIds
+    .map((id) => history.value.find((conversation) => conversation.id === id))
+    .filter((conversation): conversation is Conversation => Boolean(conversation))
+    .filter((conversation) => isAgentAllowedInChat(agent, conversation.id))
+  if (targets.length === 0) {
+    toast.error('Assign ไม่ได้', 'Agent นี้ไม่ได้รับอนุญาตในแชทที่เลือก')
+    return
+  }
+  for (const conversation of targets) setConversationAgent(conversation, agent)
+  if (activeId.value && targets.some((conversation) => conversation.id === activeId.value)) {
+    activeAgentId.value = agent.id
+    syncConversation(activeId.value)
+  } else {
+    saveConversations(history.value)
+    void queryClient.invalidateQueries({ queryKey: ['conversations'] })
+  }
+  if (targets.length < chatIds.length) {
+    toast.info('Assign บางแชท', 'ข้ามแชทที่ Agent ไม่ได้รับอนุญาต')
+  }
+  showAgentVault.value = false
+  inspectAgentId.value = null
+  toast.success('Assign Agent แล้ว', `${agent.name} ถูกใช้ใน ${targets.length} แชท`)
 }
 
-function selectSpecialist(role: SpecialistRole) {
-  activeSpecialist.value = role
-  roleModalOpen.value = false
+function isAgentSelected(agent: AgentProfile) {
+  return groupPickerMode.value ? pendingGroupIds.value.includes(agent.id) : activeAgentId.value === agent.id
+}
+
+function toggleGroupAgent(agent: AgentProfile) {
+  if (!isAgentAllowedInChat(agent, activeId.value)) {
+    toast.error('Agent ไม่พร้อมใช้งาน', 'Agent นี้ไม่ได้รับอนุญาตในแชทนี้')
+    return
+  }
+  pendingGroupIds.value = pendingGroupIds.value.includes(agent.id)
+    ? pendingGroupIds.value.filter((id) => id !== agent.id)
+    : [...pendingGroupIds.value, agent.id]
+}
+
+function toggleGroupPickerMode() {
+  groupPickerMode.value = !groupPickerMode.value
+  if (groupPickerMode.value) {
+    pendingGroupIds.value = activeGroupIds.value.length > 1
+      ? [...activeGroupIds.value]
+      : activeAgentId.value
+        ? [activeAgentId.value]
+        : []
+  }
+}
+
+function selectGroupChat() {
+  const agents = pendingGroupIds.value
+    .map((id) => resolveAgentByIdOrName(id))
+    .filter((agent): agent is AgentProfile => Boolean(agent && agent.enabled && isAgentAllowedInChat(agent, activeId.value)))
+  if (agents.length < 2) {
+    toast.error('ต้องเลือกอย่างน้อย 2 Agent', 'สำหรับแชทกลุ่ม')
+    return
+  }
+  const previous = activeAgent.value
+  if (activeId.value && previous && messages.value.some((message) => message.content.trim())) {
+    pendingHandoff.value = {
+      fromAgentId: previous.id,
+      fromAgentName: previous.name,
+      messageCount: messages.value.filter((message) => message.content.trim()).length,
+    }
+  }
+  activeGroupIds.value = agents.map((agent) => agent.id)
+  activeAgentId.value = agents[0].id
+  agentPickerOpen.value = false
+  if (activeId.value) {
+    const conversation = history.value.find((item) => item.id === activeId.value)
+    if (conversation) {
+      setConversationAgents(conversation, agents)
+      syncConversation(conversation.id)
+    }
+  }
+  nextTick(() => composerEl.value?.focus())
+}
+
+function openAgentAvatarBuilder(agent: AgentProfile) {
+  showAgentVault.value = false
+  avatarBuilderAgent.value = agent
+  avatarBuilderOpen.value = true
+}
+
+function saveAgentAvatarConfig(config: import('@/types').AgentAvatarConfig) {
+  if (!avatarBuilderAgent.value) return
+  updateAgent(avatarBuilderAgent.value.id, { avatarConfig: config })
+}
+
+function startChatWithAgent(agentId: string) {
+  const agent = agentsList.value.find((item) => item.id === agentId && item.enabled)
+  if (!agent) {
+    toast.error('Agent ไม่พร้อมใช้งาน', 'เปิดใช้งาน Agent ก่อนเริ่มแชท')
+    return
+  }
+  showAgentVault.value = false
+  inspectAgentId.value = null
+  startNewChat(false)
+  activeAgentId.value = agent.id
+  activeGroupIds.value = []
+  pendingHandoff.value = null
+  void router.navigate({ to: '/app/assistant', search: { chat: 'new' }, replace: true })
   nextTick(() => composerEl.value?.focus())
 }
 
 function startWithPrompt(prompt: string) {
+  const agent = activeAgent.value ?? agentsList.value.find((item) => item.enabled) ?? agentsList.value[0]
+  if (!agent) return
   startNewChat(false)
-  activeSpecialist.value = 'all'
+  activeAgentId.value = agent.id
+  activeGroupIds.value = []
   void send(prompt)
 }
 
@@ -369,52 +546,52 @@ function queueScroll() {
   })
 }
 
-function cloneMessages(items: ChatMessage[]) {
-  return items.map((message) => ({
-    ...message,
-    citations: message.citations?.map((citation) => ({ ...citation })),
-  }))
-}
 
 function selectConversation(conversation: Conversation) {
-  if (isStreaming.value) {
-    toast.info('กำลังสร้างคำตอบ', 'กดหยุดคำตอบก่อนเปลี่ยนบทสนทนา')
-    return
-  }
   activeId.value = conversation.id
-  activeSpecialist.value = roleFromConversation(conversation.specialistRole)
-  roleModalOpen.value = false
+  pendingHandoff.value = null
+  const groupAgents = agentsForConversation(conversation)
+  if (conversation.agentIds && conversation.agentIds.length > 1 && groupAgents.length > 1) {
+    activeGroupIds.value = groupAgents.map((item) => item.id)
+    activeAgentId.value = groupAgents[0].id
+  } else {
+    activeGroupIds.value = []
+    const agent = agentForConversation(conversation)
+    activeAgentId.value = agent?.id ?? null
+    if (agent && conversation.agentId !== agent.id) {
+      setConversationAgent(conversation, agent)
+      saveConversations(history.value)
+    }
+  }
+  agentPickerOpen.value = false
   chatPickerOpen.value = false
-  messages.value = cloneMessages(conversation.messages)
+  messages.value = conversation.messages
   scrollToBottomSoon()
 }
 
 function resetChatView() {
   activeId.value = null
-  activeSpecialist.value = null
+  activeAgentId.value = null
+  activeGroupIds.value = []
+  groupPickerMode.value = false
+  pendingGroupIds.value = []
+  pendingHandoff.value = null
   messages.value = []
   composer.value = ''
   contextOpen.value = false
+  agentPickerOpen.value = false
   void discardAttachedImages()
 }
 
-function startNewChat(openRoleModal = true) {
-  if (isStreaming.value) {
-    toast.info('กำลังสร้างคำตอบ', 'กดหยุดคำตอบก่อนเริ่มแชทใหม่')
-    return
-  }
+function startNewChat(openPicker = true) {
   resetChatView()
-  roleModalOpen.value = openRoleModal
+  agentPickerOpen.value = openPicker
   chatPickerOpen.value = false
 }
 
 function openChatPicker() {
-  if (isStreaming.value) {
-    toast.info('กำลังสร้างคำตอบ', 'กดหยุดคำตอบก่อนเปลี่ยนบทสนทนา')
-    return
-  }
   resetChatView()
-  roleModalOpen.value = false
+  agentPickerOpen.value = false
   chatPickerOpen.value = true
 }
 
@@ -433,15 +610,20 @@ function chooseConversationFromPicker(conversation: Conversation) {
 function syncConversation(conversationId: string) {
   const conversation = history.value.find((item) => item.id === conversationId)
   if (!conversation) return
-  conversation.messages = cloneMessages(messages.value)
-  conversation.specialistRole = roleForConversation(activeSpecialist.value)
-  conversation.agentNames = [
-    ...new Set(
-      messages.value
-        .filter((message) => message.role === 'assistant')
-        .flatMap((message) => (message.answeredBy ? [message.answeredBy] : message.agentNames ?? [])),
-    ),
-  ].slice(0, 6)
+  conversation.messages = messages.value
+  if (isGroupChat.value) {
+    setConversationAgents(conversation, activeGroupAgents.value)
+  } else if (activeAgent.value) {
+    setConversationAgent(conversation, activeAgent.value)
+  } else {
+    conversation.agentId = undefined
+    conversation.agentName = undefined
+    conversation.agentColor = undefined
+    conversation.agentIds = undefined
+    conversation.isGroup = false
+    conversation.agentNames = []
+    conversation.specialistRole = undefined
+  }
   const lastAnswer = [...messages.value]
     .reverse()
     .find((message) => message.role === 'assistant' && message.content.trim())
@@ -545,89 +727,10 @@ function discardAttachedImages() {
   }
 }
 
-type StreamRunOptions = {
-  question: string
-  answerIndex: number
-  specialist: SpecialistType
-  agentIds: string[]
-  history: { role: 'user' | 'assistant'; content: string }[]
-  attachment: { name: string; content: string } | null
-  conversationId: string | null
-  mediaIds?: string[]
-  messageId?: string
-}
-
-async function runStream(options: StreamRunOptions) {
-  isStreaming.value = true
-  stopRequested.value = false
-  streamController = new AbortController()
-  scrollToBottomSoon()
-
-  try {
-    for await (const event of streamAiReply(options.question, {
-      industryId: industryFocus.value,
-      language: locale.value,
-      specialistRole: options.specialist,
-      agentIds: options.agentIds,
-      history: options.history,
-      attachment: options.attachment,
-      conversationId: options.conversationId ?? undefined,
-      mediaIds: options.mediaIds,
-      messageId: options.messageId,
-      signal: streamController.signal,
-    })) {
-      if (stopRequested.value) break
-      if (event.type === 'token') {
-        messages.value[options.answerIndex].content += event.value ?? ''
-        queueScroll()
-      } else if (event.type === 'citation' && event.citation) {
-        messages.value[options.answerIndex].citations?.push(event.citation)
-        queueScroll()
-      } else if (event.type === 'tool_start' || event.type === 'tool_result') {
-        const answer = messages.value[options.answerIndex]
-        if (answer && event.tool) {
-          answer.toolEvents ??= []
-          const key = event.tool.id || event.tool.name || String(answer.toolEvents.length)
-          const existingIndex = answer.toolEvents.findIndex((tool) => (tool.id || tool.name) === key)
-          const next = { ...event.tool }
-          if (existingIndex >= 0) answer.toolEvents[existingIndex] = next
-          else answer.toolEvents.push(next)
-          queueScroll()
-        }
-      } else if (event.type === 'error') {
-        throw new Error(event.message ?? 'AI ไม่สามารถตอบได้ในขณะนี้')
-      }
-    }
-  } catch (error) {
-    const answer = messages.value[options.answerIndex]
-    if (answer && !stopRequested.value && !streamController?.signal.aborted) {
-      answer.error = true
-      answer.errorMessage = error instanceof Error ? error.message : 'กรุณาลองใหม่'
-      if (!answer.content.trim()) {
-        answer.content = 'ขออภัยครับ ระบบไม่สามารถสร้างคำตอบได้ในขณะนี้ กรุณาลองถามอีกครั้ง'
-      }
-      toast.error('AI ตอบไม่สำเร็จ', answer.errorMessage)
-    }
-  } finally {
-    const answer = messages.value[options.answerIndex]
-    if (answer) {
-      if (stopRequested.value && !answer.content.trim()) {
-        answer.content = 'หยุดการตอบแล้ว'
-      }
-      answer.streaming = false
-    }
-    isStreaming.value = false
-    stopRequested.value = false
-    streamController = null
-    if (options.conversationId) syncConversation(options.conversationId)
-    else saveConversations(history.value)
-    scrollToBottomSoon()
-  }
-}
-
 async function send(rawQuestion: string) {
-  if (!activeSpecialist.value) {
-    roleModalOpen.value = true
+  const agents = isGroupChat.value ? activeGroupAgents.value : activeAgent.value ? [activeAgent.value] : []
+  if (agents.length === 0 || !activeAgentUsable.value) {
+    agentPickerOpen.value = true
     return
   }
   if (imageUploading.value) {
@@ -640,9 +743,8 @@ async function send(rawQuestion: string) {
   const question = rawQuestion.trim() || (
     hasImages ? 'ช่วยวิเคราะห์รูปที่แนบให้หน่อย' : attachment ? 'ช่วยวิเคราะห์ไฟล์นี้ให้หน่อย' : ''
   )
-  if (!question || isStreaming.value) return
+  if (!question || isStreaming.value || isPlanning.value) return
 
-  const specialist = roleForConversation(activeSpecialist.value)
   let attachmentPayload: { name: string; content: string } | null = null
   if (attachment) {
     try {
@@ -652,112 +754,143 @@ async function send(rawQuestion: string) {
       return
     }
   }
-  const historyPayload = messages.value
-    .filter((message) => message.content.trim() && !message.error && !message.streaming)
-    .slice(-12)
-    .map((message) => ({ role: message.role, content: message.content }))
-  const agentIds = activeBoardroomAgents.value
-    .filter((agent) => agent.enabled)
-    .map((agent) => agent.id)
-    .slice(0, 6)
   composer.value = ''
   attachedFile.value = null
   attachedImages.value = []
-  if (!activeId.value) {
-    const conversation = createConversation(question.slice(0, 56))
-    conversation.specialistRole = specialist
-    history.value.unshift(conversation)
-    activeId.value = conversation.id
-  }
+  const handoff = pendingHandoff.value
+  pendingHandoff.value = null
 
-  const conversationId = activeId.value
-  if (conversationId) {
-    void router.navigate({ to: '/app/assistant', search: { chat: conversationId }, replace: true })
+  let conversation: Conversation | undefined
+  if (!activeId.value) {
+    const created = createConversation(question.slice(0, 56))
+    history.value.unshift(created)
+    activeId.value = created.id
+    conversation = history.value.find((item) => item.id === created.id) ?? created
+  } else {
+    conversation = history.value.find((item) => item.id === activeId.value)
   }
+  if (!conversation) return
+  if (agents.length > 1) setConversationAgents(conversation, agents)
+  else setConversationAgent(conversation, agents[0])
+  messages.value = conversation.messages
+
+  const conversationId = conversation.id
+  void router.navigate({ to: '/app/assistant', search: { chat: conversationId }, replace: true })
   const notes: string[] = []
   if (attachment) notes.push(`[ไฟล์แนบ: ${attachment.name}]`)
   if (hasImages) notes.push(`[แนบรูป ${images.length} รูป]`)
   const userContent = notes.length > 0 ? `${question}\n\n${notes.join('\n')}` : question
-  const userMessage = createMessage('user', userContent)
-  userMessage.specialistRole = specialist
-  userMessage.mediaIds = hasImages ? images.map((image) => image.id) : undefined
-  const assistantMessage = createMessage('assistant')
-  assistantMessage.specialistRole = specialist
-  const leadAgent = pickLeadAgent(question, specialist)
-  assistantMessage.agentNames = activeBoardroomAgents.value
-    .filter((agent) => agent.enabled)
-    .map((agent) => agent.name)
-  assistantMessage.answeredBy = leadAgent?.name
-  messages.value.push(userMessage)
-  messages.value.push(assistantMessage)
-  const answerIndex = messages.value.length - 1
+  const mediaIds = hasImages ? images.map((image) => image.id) : undefined
 
-  await runStream({
+  let runPlan = { runAgents: agents, teamMode: false, teamAgentIds: undefined as string[] | undefined }
+  if (agents.length > 1) {
+    planningChats.add(conversationId)
+    try {
+      runPlan = await planRunAgents(question, agents)
+    } finally {
+      planningChats.delete(conversationId)
+    }
+  }
+  const started = startConversationRun({
+    history: history.value,
+    conversation,
+    agents: runPlan.runAgents.map((agent) => ({ agent, specialist: roleForAgent(agent) })),
     question,
-    answerIndex,
-    specialist,
-    agentIds,
-    history: historyPayload,
+    userContent,
     attachment: attachmentPayload,
-    conversationId: conversationId ?? null,
-    mediaIds: userMessage.mediaIds,
-    messageId: userMessage.id,
+    mediaIds,
+    teamMode: runPlan.teamMode,
+    teamAgentIds: runPlan.teamAgentIds,
+    handoff,
+    onUpdate: () => {
+      if (activeId.value === conversationId) queueScroll()
+    },
+    onDone: () => {
+      void queryClient.invalidateQueries({ queryKey: ['conversations'] })
+      if (activeId.value === conversationId) scrollToBottomSoon()
+    },
   })
+  if (!started) {
+    toast.info('กำลังสร้างคำตอบ', 'Chat นี้มีคำตอบที่กำลังทำงานอยู่แล้ว')
+  }
 }
 
 async function regenerateFromUserIndex(index: number) {
   const userMessage = messages.value[index]
   if (!userMessage || userMessage.role !== 'user') return
+  if (isStreaming.value) return
   const question = userMessage.content.trim()
   if (!question) return
 
-  messages.value.splice(index + 1)
-
-  const specialist = userMessage.specialistRole ?? roleForConversation(activeSpecialist.value)
-  activeSpecialist.value = roleFromConversation(specialist)
-
-  let conversationId = activeId.value
-  if (!conversationId) {
-    const conversation = createConversation(question.slice(0, 56))
-    conversation.specialistRole = specialist
-    history.value.unshift(conversation)
-    activeId.value = conversation.id
-    conversationId = conversation.id
-    void router.navigate({ to: '/app/assistant', search: { chat: conversationId }, replace: true })
+  const conversationBefore = activeId.value ? history.value.find((item) => item.id === activeId.value) : null
+  const conversationAgents = (conversationBefore?.agentIds ?? [])
+    .map((id) => resolveAgentByIdOrName(id))
+    .filter((agent): agent is AgentProfile => Boolean(agent && agent.enabled && isAgentAllowedInChat(agent, activeId.value)))
+  const agents = conversationAgents.length > 1
+    ? conversationAgents
+    : (() => {
+      const agent = resolveAgentByIdOrName(userMessage.agentId, userMessage.answeredBy ?? userMessage.agentNames?.[0])
+        ?? activeAgent.value
+        ?? agentsList.value.find((item) => item.enabled)
+        ?? null
+      return agent ? [agent] : []
+    })()
+  if (agents.length === 0) {
+    agentPickerOpen.value = true
+    return
   }
 
-  const historyPayload = messages.value
-    .slice(0, index)
-    .filter((message) => message.content.trim() && !message.error && !message.streaming)
-    .slice(-12)
-    .map((message) => ({ role: message.role, content: message.content }))
-  const agentIds = activeBoardroomAgents.value
-    .filter((agent) => agent.enabled)
-    .map((agent) => agent.id)
-    .slice(0, 6)
+  let conversation = conversationBefore
+  if (!conversation) {
+    const created = createConversation(question.slice(0, 56))
+    history.value.unshift(created)
+    activeId.value = created.id
+    conversation = history.value.find((item) => item.id === created.id) ?? created
+    messages.value = conversation.messages
+  }
+  if (agents.length > 1) setConversationAgents(conversation, agents)
+  else setConversationAgent(conversation, agents[0])
+  activeAgentId.value = agents[0].id
+  activeGroupIds.value = agents.length > 1 ? agents.map((agent) => agent.id) : []
 
-  const assistantMessage = createMessage('assistant')
-  assistantMessage.specialistRole = specialist
-  const leadAgent = pickLeadAgent(question, specialist)
-  assistantMessage.agentNames = activeBoardroomAgents.value
-    .filter((agent) => agent.enabled)
-    .map((agent) => agent.name)
-  assistantMessage.answeredBy = leadAgent?.name
-  messages.value.push(assistantMessage)
-  const answerIndex = messages.value.length - 1
+  // Ensure the message being regenerated belongs to the shared conversation array.
+  const sourceIndex = conversation.messages.findIndex((message) => message.id === userMessage.id)
+  if (sourceIndex < 0) return
+  conversation.messages.splice(sourceIndex + 1)
+  messages.value = conversation.messages
 
-  await runStream({
+  const conversationId = conversation.id
+  void router.navigate({ to: '/app/assistant', search: { chat: conversationId }, replace: true })
+  let runPlan = { runAgents: agents, teamMode: false, teamAgentIds: undefined as string[] | undefined }
+  if (agents.length > 1) {
+    planningChats.add(conversation.id)
+    try {
+      runPlan = await planRunAgents(question, agents)
+    } finally {
+      planningChats.delete(conversation.id)
+    }
+  }
+  startConversationRun({
+    history: history.value,
+    conversation,
+    agents: runPlan.runAgents.map((agent) => ({ agent, specialist: roleForAgent(agent) })),
     question,
-    answerIndex,
-    specialist,
-    agentIds,
-    history: historyPayload,
+    userMessage,
     attachment: null,
-    conversationId: conversationId ?? null,
     mediaIds: userMessage.mediaIds,
-    messageId: userMessage.id,
+    teamMode: runPlan.teamMode,
+    teamAgentIds: runPlan.teamAgentIds,
+    handoff: null,
+    onUpdate: () => {
+      if (activeId.value === conversationId) queueScroll()
+    },
+    onDone: () => {
+      void queryClient.invalidateQueries({ queryKey: ['conversations'] })
+      if (activeId.value === conversationId) scrollToBottomSoon()
+    },
   })
 }
+
 
 async function handleEditMessage(id: string, content: string) {
   if (isStreaming.value) {
@@ -796,15 +929,14 @@ function handleRetryAnswer(assistantId: string) {
 }
 
 function deleteConversation(conversation: Conversation) {
-  if (isStreaming.value && activeId.value === conversation.id) {
-    toast.info('กำลังสร้างคำตอบ', 'กดหยุดคำตอบก่อนลบแชท')
-    return
-  }
-  history.value = history.value.filter((item) => item.id !== conversation.id)
+  stopConversationStream(conversation.id)
+  const historyIndex = history.value.findIndex((item) => item.id === conversation.id)
+  if (historyIndex >= 0) history.value.splice(historyIndex, 1)
   if (activeId.value === conversation.id) {
     activeId.value = null
+    activeAgentId.value = null
+    activeGroupIds.value = []
     messages.value = []
-    activeSpecialist.value = null
     const next = history.value[0]
     if (next) {
       selectConversation(next)
@@ -819,10 +951,6 @@ function deleteConversation(conversation: Conversation) {
 }
 
 function chooseConversation(conversation: Conversation) {
-  if (isStreaming.value) {
-    selectConversation(conversation)
-    return
-  }
   selectConversation(conversation)
   historyOpen.value = false
   void router.navigate({
@@ -833,10 +961,6 @@ function chooseConversation(conversation: Conversation) {
 }
 
 function newChatFromHistory() {
-  if (isStreaming.value) {
-    toast.info('กำลังสร้างคำตอบ', 'กดหยุดคำตอบก่อนเริ่มแชทใหม่')
-    return
-  }
   ignoreNextChatReset = true
   startNewChat()
   historyOpen.value = false
@@ -844,8 +968,7 @@ function newChatFromHistory() {
 }
 
 function stopAnswer() {
-  stopRequested.value = true
-  streamController?.abort()
+  stopConversationStream(activeId.value)
 }
 
 function toggleVoiceInput() {
@@ -921,7 +1044,60 @@ async function copyMessage(text: string) {
       <PanelRightOpen class="h-4 w-4" aria-hidden="true" />
     </button>
 
+    <div v-if="showAgentGate" class="flex min-h-0 flex-1 flex-col overflow-y-auto px-4 pb-6 pt-20 sm:px-6">
+      <div class="mx-auto my-auto w-full max-w-3xl">
+        <div class="text-center">
+          <h2 class="mt-4 text-[26px] font-bold tracking-tight text-ink sm:text-[32px]">เลือก Agent ก่อนเริ่มแชท</h2>
+          <p class="mx-auto mt-2 max-w-md text-[12.5px] leading-relaxed text-muted">
+            ทุกห้องแชทต้องมี Agent ประจำ 1 ตัว เลือกคนที่คุณอยากคุยด้วยก่อน แล้วค่อยเริ่มพิมพ์
+          </p>
+        </div>
+
+        <div v-if="activeAgents.length === 0" class="mt-8 rounded-2xl border border-dashed border-neutral-300 p-8 text-center">
+          <p class="text-[13px] font-semibold text-ink">ยังไม่มี Agent ที่เปิดใช้งาน</p>
+          <p class="mt-1 text-[11.5px] text-muted">เปิดใช้งานหรือสร้าง Agent ใน Agent Vault</p>
+          <button
+            type="button"
+            class="mt-4 rounded-full bg-ink px-4 py-2 text-[11.5px] font-semibold text-white transition hover:bg-black"
+            @click="openVaultGeneral"
+          >
+            จัดการ Agent
+          </button>
+        </div>
+
+        <div v-else class="mt-8 grid gap-3 sm:grid-cols-2">
+          <button
+            v-for="agent in activeAgents"
+            :key="agent.id"
+            type="button"
+            class="flex items-start gap-3 rounded-2xl border border-black/10 bg-white p-4 text-left transition hover:border-black/25 hover:bg-neutral-50"
+            @click="selectAgent(agent)"
+          >
+            <AgentAvatar :name="agent.name" :color="agent.color" :config="agent.avatarConfig" size="md" />
+            <span class="min-w-0 flex-1">
+              <span class="block truncate text-[13px] font-semibold text-ink">{{ agent.name }}</span>
+              <span class="mt-0.5 block text-[11.5px] leading-relaxed text-muted">{{ agent.role }}</span>
+              <span class="mt-2 inline-flex rounded-full bg-neutral-100 px-2 py-0.5 text-[10px] font-semibold text-muted">
+                {{ agent.categoryLabel }}
+              </span>
+            </span>
+          </button>
+        </div>
+
+        <div class="mt-5 flex items-center justify-center gap-3 text-[11px] text-muted">
+          <button type="button" class="font-medium text-ink-soft transition hover:text-ink" @click="openAgentPicker">
+            เปิดตัวเลือกแบบเต็ม
+          </button>
+          <span>·</span>
+          <button type="button" class="font-medium text-ink-soft transition hover:text-ink" @click="openVaultGeneral">
+            จัดการ Agent
+          </button>
+        </div>
+      </div>
+    </div>
+
     <div
+      v-else
       :class="messages.length === 0 ? 'my-auto flex w-full flex-col' : 'flex min-h-0 flex-1 flex-col'"
     >
     <div
@@ -947,13 +1123,51 @@ async function copyMessage(text: string) {
             วันนี้อยากให้ ROOKAR ช่วยวิเคราะห์อะไรดีครับ?
           </p>
 
+          <div v-if="isGroupChat" class="mx-auto mt-4 flex max-w-md items-center gap-3 rounded-2xl bg-[#f4f5f7] px-4 py-3 text-left">
+            <div class="flex -space-x-2">
+              <AgentAvatar
+                v-for="agent in activeGroupAgents.slice(0, 4)"
+                :key="agent.id"
+                :name="agent.name"
+                :color="agent.color"
+                :config="agent.avatarConfig"
+                size="md"
+              />
+            </div>
+            <div class="min-w-0 flex-1">
+              <p class="truncate text-[12.5px] font-semibold text-ink">ทีม {{ activeGroupAgents.length }} Agents</p>
+              <p class="truncate text-[11px] text-muted">{{ activeGroupAgents.map((agent) => agent.name).join(' · ') }}</p>
+            </div>
+            <button
+              type="button"
+              class="shrink-0 rounded-full bg-white px-3 py-1.5 text-[11px] font-semibold text-ink transition hover:bg-neutral-100"
+              @click="agentPickerOpen = true"
+            >
+              เปลี่ยน
+            </button>
+          </div>
+          <div v-else-if="activeAgent" class="mx-auto mt-4 flex max-w-md items-center gap-3 rounded-2xl bg-[#f4f5f7] px-4 py-3 text-left">
+            <AgentAvatar :name="activeAgent.name" :color="activeAgent.color" :config="activeAgent.avatarConfig" size="md" />
+            <div class="min-w-0 flex-1">
+              <p class="truncate text-[12.5px] font-semibold text-ink">{{ activeAgent.name }}</p>
+              <p class="truncate text-[11px] text-muted">{{ activeAgent.role }}</p>
+            </div>
+            <button
+              type="button"
+              class="shrink-0 rounded-full bg-white px-3 py-1.5 text-[11px] font-semibold text-ink transition hover:bg-neutral-100"
+              @click="agentPickerOpen = true"
+            >
+              เปลี่ยน
+            </button>
+          </div>
           <button
+            v-else
             type="button"
             class="mt-3 inline-flex items-center gap-1.5 rounded-full bg-[#f4f5f7] px-3 py-1.5 text-[11.5px] font-semibold text-ink transition hover:bg-[#eceef1]"
-            @click="roleModalOpen = true"
+            @click="agentPickerOpen = true"
           >
             <Info class="h-3.5 w-3.5 text-muted" aria-hidden="true" />
-            ดูรายละเอียดผู้เชี่ยวชาญ
+            เลือก Agent
           </button>
 
         </div>
@@ -1039,16 +1253,33 @@ async function copyMessage(text: string) {
             </div>
           </div>
           <div class="flex items-start gap-2.5 px-3 pt-1">
-            <div class="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center overflow-hidden rounded-full bg-neutral-100">
-              <img src="/ai-avatar.png" alt="ROOKAR AI" class="h-full w-full object-cover" />
+            <div v-if="isGroupChat && activeGroupAgents.length" class="mt-0.5 flex shrink-0 -space-x-1.5">
+              <AgentAvatar
+                v-for="agent in activeGroupAgents.slice(0, 4)"
+                :key="agent.id"
+                :name="agent.name"
+                :color="agent.color"
+                :config="agent.avatarConfig"
+                size="xs"
+              />
+              <span
+                v-if="activeGroupAgents.length > 4"
+                class="flex h-6 w-6 items-center justify-center rounded-full bg-neutral-800 text-[8px] font-bold text-white ring-2 ring-white"
+              >
+                +{{ activeGroupAgents.length - 4 }}
+              </span>
+            </div>
+            <div v-else class="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center overflow-hidden rounded-full bg-neutral-100">
+              <AgentAvatar v-if="activeAgent" :name="activeAgent.name" :color="activeAgent.color" :config="activeAgent.avatarConfig" size="xs" />
+              <img v-else src="/ai-avatar.png" alt="ROOKAR AI" class="h-full w-full object-cover" />
             </div>
             <textarea
               ref="composerEl"
               v-model="composer"
               rows="1"
               maxlength="1000"
-              :disabled="!activeSpecialist || isStreaming"
-              :placeholder="activeSpecialist ? '✦ ถามเกี่ยวกับยอดขาย ต้นทุน หรือสั่งให้ AI วิเคราะห์...' : 'เลือกผู้เชี่ยวชาญก่อนเริ่มพิมพ์…'"
+              :disabled="!activeAgentUsable || isStreaming || isPlanning"
+              :placeholder="activeAgent ? '✦ ถามเกี่ยวกับยอดขาย ต้นทุน หรือสั่งให้ AI วิเคราะห์...' : 'เลือก Agent ก่อนเริ่มพิมพ์…'"
               class="max-h-[132px] min-h-[32px] flex-1 resize-none bg-transparent py-0.5 text-[13.5px] leading-relaxed text-ink placeholder:text-muted/65 focus:outline-none disabled:cursor-not-allowed"
               aria-label="คำถามถึง AI"
               @keydown="handleKeydown"
@@ -1058,11 +1289,13 @@ async function copyMessage(text: string) {
             <button
               type="button"
               class="inline-flex h-8.5 w-8.5 shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-full bg-white text-[11.5px] font-medium text-ink-soft transition hover:bg-neutral-100 hover:text-ink sm:w-auto sm:justify-start sm:px-3.5"
-              aria-label="ทีม AI"
-              @click="openVaultGeneral"
+              aria-label="เปลี่ยน Agent"
+              @click="openAgentPicker"
             >
               <Users class="h-3.5 w-3.5 text-muted" aria-hidden="true" />
-              <span class="hidden sm:inline">ทีม AI ({{ activeBoardroomAgents.length }})</span>
+              <span class="hidden sm:inline sm:max-w-[150px] sm:truncate">
+                {{ isGroupChat ? `ทีม ${activeGroupAgents.length} Agents` : activeAgent?.name ?? 'เลือก Agent' }}
+              </span>
             </button>
             <button
               type="button"
@@ -1076,7 +1309,7 @@ async function copyMessage(text: string) {
             <button
               type="button"
               class="inline-flex h-8.5 w-8.5 shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-full bg-white text-[11.5px] font-medium text-ink-soft transition hover:bg-neutral-100 hover:text-ink focus-visible:bg-neutral-100 focus-visible:text-ink disabled:pointer-events-none disabled:opacity-45 sm:w-auto sm:justify-start sm:px-3.5"
-              :disabled="!activeSpecialist || isStreaming || imageUploading"
+              :disabled="!activeAgentUsable || isStreaming || isPlanning || imageUploading"
               aria-label="แนบไฟล์หรือรูปภาพ"
               @click="pickFile"
             >
@@ -1127,7 +1360,7 @@ async function copyMessage(text: string) {
                   'inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full transition-colors disabled:pointer-events-none disabled:opacity-40',
                   isListening ? 'bg-rose-500 text-white' : 'text-muted hover:bg-neutral-200 hover:text-ink'
                 ]"
-                :disabled="!activeSpecialist"
+                :disabled="!activeAgentUsable || isPlanning"
                 aria-label="คำสั่งเสียง (Voice input)"
                 title="คำสั่งเสียง (Voice input)"
                 @click="toggleVoiceInput"
@@ -1148,7 +1381,7 @@ async function copyMessage(text: string) {
                 v-else
                 type="button"
                 class="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-ink text-white transition hover:bg-black disabled:bg-ink-100 disabled:text-faint"
-                :disabled="!activeSpecialist || imageUploading || (!composer.trim() && !attachedFile && attachedImages.length === 0)"
+                :disabled="!activeAgentUsable || isStreaming || isPlanning || imageUploading || (!composer.trim() && !attachedFile && attachedImages.length === 0)"
                 aria-label="ส่งคำถาม"
                 @click="send(composer)"
               >
@@ -1283,7 +1516,7 @@ async function copyMessage(text: string) {
         </span>
         <span class="min-w-0 flex-1">
           <span class="block text-[13px] font-semibold">เริ่มแชทใหม่</span>
-          <span class="block text-[11.5px] text-neutral-300">เลือกผู้เชี่ยวชาญ AI ก่อนเริ่มพิมพ์</span>
+          <span class="block text-[11.5px] text-neutral-300">เลือก Agent ก่อนเริ่มพิมพ์</span>
         </span>
       </button>
 
@@ -1301,14 +1534,21 @@ async function copyMessage(text: string) {
           @click="chooseConversationFromPicker(conversation)"
         >
           <span class="flex h-9 min-w-9 shrink-0 items-center justify-center gap-1 rounded-xl bg-neutral-100 px-1.5 text-ink">
-            <template v-if="conversationAgents(conversation).length">
+            <template v-if="participantsForConversation(conversation).length">
               <AgentAvatar
-                v-for="agent in conversationAgents(conversation).slice(0, 2)"
-                :key="agent.name"
+                v-for="agent in participantsForConversation(conversation).slice(0, 2)"
+                :key="agent.id"
                 :name="agent.name"
                 :color="agent.color"
+                :config="agent.avatarConfig"
                 size="sm"
               />
+              <span
+                v-if="participantsForConversation(conversation).length > 2"
+                class="flex h-5 w-5 items-center justify-center rounded-full bg-ink text-[8px] font-bold text-white ring-2 ring-white"
+              >
+                +{{ participantsForConversation(conversation).length - 2 }}
+              </span>
             </template>
             <MessageSquare v-else class="h-4 w-4" aria-hidden="true" />
           </span>
@@ -1316,7 +1556,7 @@ async function copyMessage(text: string) {
             <span class="flex items-center gap-2">
               <span class="truncate text-[13px] font-semibold text-ink">{{ conversation.title }}</span>
               <span class="shrink-0 rounded-full bg-neutral-100 px-2 py-0.5 text-[10px] font-semibold text-muted">
-                {{ roleLabel(conversation.specialistRole) }}
+                {{ participantsForConversation(conversation).length > 1 ? `ทีม ${participantsForConversation(conversation).length}` : participantsForConversation(conversation)[0]?.categoryLabel ?? 'Agent' }}
               </span>
             </span>
             <span class="mt-0.5 block truncate text-[11.5px] text-muted">{{ conversation.preview || 'ยังไม่มีข้อความ' }}</span>
@@ -1328,34 +1568,95 @@ async function copyMessage(text: string) {
   </AppModal>
 
   <AppModal
-    :open="roleModalOpen"
-    title="เลือกผู้เชี่ยวชาญ AI"
-    description="เลือกบทบาทก่อนเริ่มพิมพ์คำถาม ROOKAR จะใช้มุมมองนี้ตลอดบทสนทนา"
+    :open="agentPickerOpen"
+    :title="groupPickerMode ? 'เลือก Agent สำหรับแชทกลุ่ม' : activeId ? 'เปลี่ยน Agent ของแชทนี้' : 'เลือก Agent ประจำแชท'"
+    :description="groupPickerMode ? 'เลือก 2–6 Agent เพื่อให้แต่ละคนช่วยตอบในแชทเดียวกัน' : 'ทุกข้อความในแชทนี้จะใช้ Agent คนนี้ จนกว่าคุณจะเปลี่ยน'"
     size="lg"
-    @update:open="roleModalOpen = $event"
+    @update:open="agentPickerOpen = $event"
   >
-    <div class="grid gap-3 sm:grid-cols-2">
+    <div class="mb-3 flex items-center justify-between gap-2 border-b border-black/5 pb-3">
+      <div>
+        <p class="text-[12px] font-semibold text-ink">โหมดแชท</p>
+        <p class="text-[10.5px] text-muted">
+          {{ groupPickerMode ? `เลือกแล้ว ${pendingGroupIds.length} Agent` : 'คุยกับ Agent เดียว' }}
+        </p>
+      </div>
       <button
-        v-for="role in specialistRoles"
-        :key="role.id"
         type="button"
         :class="[
-          'flex items-start gap-3 rounded-2xl border p-4 text-left transition',
-          activeSpecialist === role.id
-            ? 'border-black bg-ink-50'
+          'inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-[11px] font-semibold transition',
+          groupPickerMode ? 'bg-black text-white' : 'bg-neutral-100 text-ink hover:bg-neutral-200',
+        ]"
+        @click="toggleGroupPickerMode"
+      >
+        <Users class="h-3.5 w-3.5" aria-hidden="true" />
+        แชทกลุ่ม
+      </button>
+    </div>
+
+    <div v-if="activeAgents.length === 0" class="rounded-2xl border border-dashed border-neutral-300 p-8 text-center">
+      <p class="text-[13px] font-semibold text-ink">ยังไม่มี Agent ที่เปิดใช้งาน</p>
+      <p class="mt-1 text-[11.5px] text-muted">เปิดใช้งานหรือสร้าง Agent ใน Agent Vault</p>
+    </div>
+
+    <div v-else class="grid gap-3 sm:grid-cols-2">
+      <button
+        v-for="agent in activeAgents"
+        :key="agent.id"
+        type="button"
+        :class="[
+          'flex items-start gap-3 rounded-2xl border p-4 text-left transition disabled:cursor-not-allowed disabled:opacity-45',
+          isAgentSelected(agent)
+            ? 'border-black bg-ink text-white'
             : 'border-black/10 bg-white hover:border-black/20 hover:bg-neutral-50',
         ]"
-        @click="selectSpecialist(role.id)"
+        :disabled="!isAgentAllowedInChat(agent, activeId)"
+        @click="groupPickerMode ? toggleGroupAgent(agent) : selectAgent(agent)"
       >
-        <span class="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-white text-ink ring-1 ring-black/5">
-          <component :is="role.icon" class="h-5 w-5" aria-hidden="true" />
-        </span>
+        <AgentAvatar :name="agent.name" :color="agent.color" :config="agent.avatarConfig" size="md" />
         <span class="min-w-0 flex-1">
-          <span class="block text-[13px] font-semibold text-ink">{{ role.label }}</span>
-          <span class="mt-0.5 block text-[11.5px] leading-relaxed text-muted">{{ role.desc }}</span>
+          <span :class="['block truncate text-[13px] font-semibold', isAgentSelected(agent) ? 'text-white' : 'text-ink']">{{ agent.name }}</span>
+          <span :class="['mt-0.5 block text-[11.5px] leading-relaxed', isAgentSelected(agent) ? 'text-white/65' : 'text-muted']">{{ agent.role }}</span>
+          <span
+            :class="[
+              'mt-1 inline-flex rounded-full px-2 py-0.5 text-[10px] font-semibold ring-1',
+              isAgentSelected(agent)
+                ? 'bg-white/10 text-white/80 ring-white/10'
+                : 'bg-white text-muted ring-black/5',
+            ]"
+          >
+            {{ agent.categoryLabel }}
+          </span>
+          <span v-if="!isAgentAllowedInChat(agent, activeId)" :class="['mt-1 block text-[10px]', isAgentSelected(agent) ? 'text-red-200' : 'text-danger']">
+            ไม่ได้รับอนุญาตในแชทนี้
+          </span>
         </span>
-        <Check v-if="activeSpecialist === role.id" class="mt-0.5 h-4 w-4 shrink-0 text-ink" aria-hidden="true" />
+        <Check
+          v-if="isAgentSelected(agent)"
+          class="mt-0.5 h-4 w-4 shrink-0 text-white"
+          aria-hidden="true"
+        />
       </button>
+    </div>
+
+    <div class="mt-4 flex items-center justify-between gap-3 border-t border-black/5 pt-3">
+      <button
+        type="button"
+        class="text-[11.5px] font-medium text-muted transition hover:text-ink"
+        @click="manageAgents"
+      >
+        จัดการ Agent / สร้างใหม่
+      </button>
+      <button
+        v-if="groupPickerMode"
+        type="button"
+        class="inline-flex h-8 items-center justify-center rounded-full bg-black px-4 text-[11.5px] font-semibold text-white transition hover:bg-neutral-800 disabled:opacity-40"
+        :disabled="pendingGroupIds.length < 2"
+        @click="selectGroupChat"
+      >
+        เริ่มแชทกลุ่ม ({{ pendingGroupIds.length }})
+      </button>
+      <span v-else class="text-[10.5px] text-muted">ใช้ Agent เดิมได้หลายแชท</span>
     </div>
   </AppModal>
 
@@ -1365,6 +1666,16 @@ async function copyMessage(text: string) {
     :current-chat-id="activeId"
     :conversations="history"
     :initial-agent-id="inspectAgentId"
+    @start-chat="startChatWithAgent"
+    @assign-chats="assignAgentToChats"
+    @edit-avatar="openAgentAvatarBuilder"
+  />
+
+  <AgentAvatarBuilder
+    v-model:open="avatarBuilderOpen"
+    :agent-name="avatarBuilderAgent?.name ?? 'Agent'"
+    :initial-config="avatarBuilderAgent?.avatarConfig ?? null"
+    @save="saveAgentAvatarConfig"
   />
   </div>
 </template>

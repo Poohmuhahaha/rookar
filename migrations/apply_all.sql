@@ -1,4 +1,4 @@
--- ROOKAR D1 bootstrap: apply migrations 0001-0010 on a FRESH database.
+-- ROOKAR D1 bootstrap: apply migrations 0001-0014 on a FRESH database.
 -- Paste this entire file into Cloudflare Dashboard -> D1 -> rookar_db -> Console -> Execute.
 
 -- ============================================================
@@ -236,6 +236,38 @@ CREATE TABLE IF NOT EXISTS ai_usage (
 CREATE INDEX IF NOT EXISTS idx_ai_usage_period ON ai_usage(period);
 
 -- ============================================================
+-- migrations/0013_agent_memories.sql
+-- ============================================================
+CREATE TABLE IF NOT EXISTS agent_memories (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  agent_id TEXT NOT NULL,
+  scope TEXT NOT NULL CHECK (scope IN ('agent','chat')),
+  conversation_id TEXT,
+  content TEXT NOT NULL,
+  source TEXT NOT NULL DEFAULT 'manual',
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_agent_memories_agent ON agent_memories(user_id, agent_id, scope, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_agent_memories_chat ON agent_memories(user_id, conversation_id, created_at DESC);
+
+-- ============================================================
+-- migrations/0014_agent_files.sql
+-- ============================================================
+CREATE TABLE IF NOT EXISTS agent_files (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  agent_id TEXT NOT NULL,
+  title TEXT NOT NULL,
+  mime_type TEXT NOT NULL,
+  size_bytes INTEGER NOT NULL,
+  content TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_agent_files_agent ON agent_files(user_id, agent_id, created_at DESC);
+
+-- ============================================================
 -- Record applied migrations so future wrangler migrations stay in sync
 -- ============================================================
 CREATE TABLE IF NOT EXISTS d1_migrations (
@@ -255,4 +287,6 @@ INSERT OR IGNORE INTO d1_migrations (name) VALUES
   ('0009_0009_rate_limits_preview_rows.sql'),
   ('0010_media_r2.sql'),
   ('0011_media_optimizations.sql'),
-  ('0012_ai_usage.sql');
+  ('0012_ai_usage.sql'),
+  ('0013_agent_memories.sql'),
+  ('0014_agent_files.sql');

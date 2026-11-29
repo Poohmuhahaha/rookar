@@ -31,6 +31,7 @@ app.use('/api/auth/*', bodyLimit({ maxSize: 64 * 1024, onError: tooLarge }))
 app.use('/api/chat/*', bodyLimit({ maxSize: 256 * 1024, onError: tooLarge }))
 app.use('/api/conversations', bodyLimit({ maxSize: 1024 * 1024, onError: tooLarge }))
 app.use('/api/agents', bodyLimit({ maxSize: 1024 * 1024, onError: tooLarge }))
+app.use('/api/agents/*/files', bodyLimit({ maxSize: 2 * 1024 * 1024, onError: tooLarge }))
 app.use('/api/business', bodyLimit({ maxSize: 64 * 1024, onError: tooLarge }))
 app.use('/api/me', bodyLimit({ maxSize: 64 * 1024, onError: tooLarge }))
 app.use('/api/imports/preview', bodyLimit({ maxSize: 12 * 1024 * 1024, onError: tooLarge }))
@@ -50,7 +51,8 @@ app.use('/api/*', async (c, next) => {
     const allowedType =
       contentType.startsWith('application/json') ||
       (path === '/api/imports/preview' && contentType.startsWith('multipart/form-data')) ||
-      (path === '/api/media' && contentType.startsWith('multipart/form-data'))
+      (path === '/api/media' && contentType.startsWith('multipart/form-data')) ||
+      (path.startsWith('/api/agents/') && path.endsWith('/files') && contentType.startsWith('multipart/form-data'))
     if (contentType && !allowedType) {
       return c.json({ error: 'unsupported content type' }, 415)
     }

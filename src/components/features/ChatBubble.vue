@@ -4,6 +4,8 @@ import {
   AlertCircle,
   Check,
   CheckSquare,
+  ChevronDown,
+  ChevronUp,
   Copy,
   FileSpreadsheet,
   Loader2,
@@ -14,6 +16,8 @@ import {
   ThumbsUp,
 } from '@lucide/vue'
 import MarkdownText from '@/components/ui/MarkdownText.vue'
+import AgentAvatar from '@/components/ui/AgentAvatar.vue'
+import { resolveAgentByIdOrName } from '@/lib/conversationAgents'
 import { parseMarkdown } from '@/lib/markdown'
 import { formatTime } from '@/lib/format'
 import { cn } from '@/lib/cn'
@@ -34,6 +38,23 @@ const isAssistant = computed(() => props.message.role === 'assistant')
 const hasContent = computed(() => props.message.content.trim().length > 0)
 const citations = computed(() => props.message.citations ?? [])
 const mediaIds = computed(() => props.message.mediaIds ?? [])
+const agentProfile = computed(() => resolveAgentByIdOrName(props.message.agentId, props.message.answeredBy))
+const expandedToolKey = ref<string | null>(null)
+const expandedTool = computed(() => {
+  const tools = props.message.toolEvents ?? []
+  return tools.find((tool, index) => toolKey(tool, index) === expandedToolKey.value) ?? null
+})
+
+function toolKey(tool: { id?: string; name?: string }, index: number) {
+  return tool.id || tool.name || String(index)
+}
+
+function toggleToolDetails(tool: { id?: string; name?: string; details?: string }, index: number) {
+  if (!tool.details) return
+  const key = toolKey(tool, index)
+  expandedToolKey.value = expandedToolKey.value === key ? null : key
+}
+
 const showActionPlan = ref(false)
 const checklist = ref<{ id: string; text: string; done: boolean }[]>([])
 const editing = ref(false)
@@ -106,7 +127,14 @@ function toggleFeedback(value: 'up' | 'down') {
       v-if="isAssistant"
       class="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center overflow-hidden rounded-full bg-neutral-100"
     >
-      <img src="/ai-avatar.png" alt="ROOKAR AI" class="h-full w-full object-cover" />
+      <AgentAvatar
+        v-if="message.answeredBy"
+        :name="message.answeredBy"
+        :color="message.agentColor"
+        :config="agentProfile?.avatarConfig"
+        size="lg"
+      />
+      <img v-else src="/ai-avatar.png" alt="ROOKAR AI" class="h-full w-full object-cover" />
     </div>
     <div :class="cn('min-w-0', isAssistant ? 'flex-1' : 'max-w-[85%] sm:max-w-[75%]')">
       <div
@@ -126,21 +154,43 @@ function toggleFeedback(value: 'up' | 'down') {
           </span>
         </div>
 
-        <div v-if="isAssistant && message.toolEvents?.length" class="mb-2 flex flex-wrap gap-1.5">
-          <span
-            v-for="tool in message.toolEvents"
-            :key="tool.id || tool.name"
-            class="inline-flex max-w-full items-center gap-1 rounded-full bg-surface px-2 py-1 text-[10.5px] font-medium text-ink-soft"
-            :title="tool.summary || tool.label || tool.name"
-          >
-            <Loader2 v-if="tool.status === 'running'" class="h-3 w-3 shrink-0 animate-spin text-muted" aria-hidden="true" />
-            <AlertCircle v-else-if="tool.status === 'error'" class="h-3 w-3 shrink-0 text-danger" aria-hidden="true" />
-            <Check v-else class="h-3 w-3 shrink-0 text-ink" aria-hidden="true" />
-            <span class="whitespace-nowrap">{{ tool.label || tool.name }}</span>
-            <span v-if="tool.status === 'done' && tool.summary" class="max-w-[220px] truncate text-muted">
-              · {{ tool.summary }}
-            </span>
-          </span>
+        <div v-if="isAssistant && message.toolEvents?.length" class="mb-2 space-y-2">
+          <div class="flex flex-wrap gap-1.5">
+            <button
+              v-for="(tool, toolIndex) in message.toolEvents"
+              :key="toolKey(tool, toolIndex)"
+              type="button"
+              :class="[
+                'inline-flex max-w-full items-center gap-1 rounded-full bg-surface px-2 py-1 text-left text-[10.5px] font-medium text-ink-soft transition',
+                tool.details ? 'hover:bg-neutral-200' : 'cursor-default',
+              ]"
+              :title="tool.summary || tool.label || tool.name"
+              :aria-expanded="tool.details ? expandedToolKey === toolKey(tool, toolIndex) : undefined"
+              @click="toggleToolDetails(tool, toolIndex)"
+            >
+              <Loader2 v-if="tool.status === 'running'" class="h-3 w-3 shrink-0 animate-spin text-muted" aria-hidden="true" />
+              <AlertCircle v-else-if="tool.status === 'error'" class="h-3 w-3 shrink-0 text-danger" aria-hidden="true" />
+              <Check v-else class="h-3 w-3 shrink-0 text-ink" aria-hidden="true" />
+              <span class="whitespace-nowrap">{{ tool.label || tool.name }}</span>
+              <span v-if="tool.status === 'done' && tool.summary" class="max-w-[220px] truncate text-muted">
+                · {{ tool.summary }}
+              </span>
+              <ChevronUp v-if="tool.details && expandedToolKey === toolKey(tool, toolIndex)" class="h-3 w-3 shrink-0" aria-hidden="true" />
+              <ChevronDown v-else-if="tool.details" class="h-3 w-3 shrink-0" aria-hidden="true" />
+            </button>
+          </div>
+
+          <div v-if="expandedTool?.details" class="rounded-xl border border-black/[0.06] bg-surface p-3">
+            <div class="mb-2 flex items-center justify-between gap-2">
+              <p class="text-[10.5px] font-semibold text-ink">
+                หลักฐานการทำงานร่วมกัน · {{ expandedTool.label || expandedTool.name }}
+              </p>
+              <button type="button" class="text-[10px] text-muted hover:text-ink" @click="expandedToolKey = null">
+                ซ่อน
+              </button>
+            </div>
+            <pre class="max-h-72 overflow-y-auto whitespace-pre-wrap break-words font-sans text-[11px] leading-relaxed text-ink-soft">{{ expandedTool.details }}</pre>
+          </div>
         </div>
 
         <div

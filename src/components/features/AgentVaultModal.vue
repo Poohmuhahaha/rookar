@@ -12,6 +12,7 @@ import {
   Square,
   ArrowLeft,
   Brain,
+  MessageSquare,
   Award,
   Database,
   Target,
@@ -19,6 +20,8 @@ import {
   ChevronDown,
   ChevronUp,
   Edit3,
+  Upload,
+  Palette,
 } from '@lucide/vue'
 import AppModal from '@/components/ui/AppModal.vue'
 import AppButton from '@/components/ui/AppButton.vue'
@@ -33,13 +36,15 @@ import {
   generateCustomExpertiseLogic,
   updateAgent,
 } from '@/lib/agentVault'
-import type { AgentCategory, AgentPersonality, AgentProfile } from '@/types'
+import { createAgentMemory, deleteAgentMemory, listAgentMemories } from '@/lib/agentMemory'
+import { deleteAgentFile, listAgentFiles, uploadAgentFile } from '@/lib/agentFiles'
+import type { AgentCategory, AgentFile, AgentMemory, AgentMemoryScope, AgentPersonality, AgentProfile } from '@/types'
 
 const props = withDefaults(
   defineProps<{
     open: boolean
     currentChatId?: string | null
-    conversations?: { id: string; title: string; updatedAt?: string }[]
+    conversations?: { id: string; title: string; updatedAt?: string; agentId?: string; agentName?: string }[]
     initialAgentId?: string | null
   }>(),
   {
@@ -51,6 +56,9 @@ const props = withDefaults(
 
 const emit = defineEmits<{
   'update:open': [value: boolean]
+  startChat: [agentId: string]
+  assignChats: [agentId: string, chatIds: string[]]
+  editAvatar: [agent: AgentProfile]
 }>()
 
 type ActiveTab = 'my-team' | 'vault' | 'create'
@@ -60,6 +68,27 @@ const currentTab = ref<ActiveTab>('my-team')
 const editingAgent = ref<AgentProfile | null>(null)
 const tempScope = ref<'all' | 'specific'>('all')
 const tempAllowedChats = ref<string[]>([])
+
+// Bulk assignment state
+const assigningAgent = ref<AgentProfile | null>(null)
+const tempAssignedChats = ref<string[]>([])
+
+// Memory state
+const memoryAgent = ref<AgentProfile | null>(null)
+const memories = ref<AgentMemory[]>([])
+const memoryDraft = ref('')
+const memoryScope = ref<AgentMemoryScope>('agent')
+const memoryLoading = ref(false)
+const memorySaving = ref(false)
+const memoryError = ref('')
+
+// File knowledge state
+const filesAgent = ref<AgentProfile | null>(null)
+const agentFiles = ref<AgentFile[]>([])
+const fileInput = ref<HTMLInputElement | null>(null)
+const fileLoading = ref(false)
+const fileUploading = ref(false)
+const fileError = ref('')
 
 // Logic Inspector state
 const inspectingAgent = ref<AgentProfile | null>(null)
@@ -76,6 +105,14 @@ watch(
     } else if (!isOpen) {
       inspectingAgent.value = null
       editingAgent.value = null
+      assigningAgent.value = null
+      memoryAgent.value = null
+      memories.value = []
+      memoryDraft.value = ''
+      memoryError.value = ''
+      filesAgent.value = null
+      agentFiles.value = []
+      fileError.value = ''
       showSystemPrompt.value = false
     }
   },
@@ -101,6 +138,156 @@ function openPermissionEditor(agent: AgentProfile) {
 
 function closePermissionEditor() {
   editingAgent.value = null
+}
+
+function openAssignEditor(agent: AgentProfile) {
+  inspectingAgent.value = null
+  editingAgent.value = null
+  assigningAgent.value = agent
+  tempAssignedChats.value = props.conversations
+    .filter((chat) => chat.agentId === agent.id || chat.agentName === agent.name)
+    .map((chat) => chat.id)
+}
+
+async function openMemory(agent: AgentProfile) {
+  inspectingAgent.value = null
+  editingAgent.value = null
+  assigningAgent.value = null
+  memoryAgent.value = agent
+  memoryDraft.value = ''
+  memoryScope.value = 'agent'
+  memoryError.value = ''
+  memoryLoading.value = true
+  try {
+    memories.value = await listAgentMemories(agent.id)
+  } catch (error) {
+    memoryError.value = error instanceof Error ? error.message : 'โหลดความจำไม่สำเร็จ'
+  } finally {
+    memoryLoading.value = false
+  }
+}
+
+async function openFiles(agent: AgentProfile) {
+  inspectingAgent.value = null
+  editingAgent.value = null
+  assigningAgent.value = null
+  memoryAgent.value = null
+  filesAgent.value = agent
+  fileError.value = ''
+  fileLoading.value = true
+  try {
+    agentFiles.value = await listAgentFiles(agent.id)
+  } catch (error) {
+    fileError.value = error instanceof Error ? error.message : 'โหลดไฟล์ไม่สำเร็จ'
+  } finally {
+    fileLoading.value = false
+  }
+}
+
+function closeFiles() {
+  filesAgent.value = null
+  agentFiles.value = []
+  fileError.value = ''
+}
+
+function pickAgentFile() {
+  if (fileUploading.value) return
+  fileInput.value?.click()
+}
+
+async function handleAgentFileChange(event: Event) {
+  if (!filesAgent.value) return
+  const input = event.target as HTMLInputElement
+  const file = input.files?.[0]
+  input.value = ''
+  if (!file) return
+  fileUploading.value = true
+  fileError.value = ''
+  try {
+    const created = await uploadAgentFile(filesAgent.value.id, file)
+    agentFiles.value.unshift(created)
+  } catch (error) {
+    fileError.value = error instanceof Error ? error.message : 'อัปโหลดไฟล์ไม่สำเร็จ'
+  } finally {
+    fileUploading.value = false
+  }
+}
+
+async function removeAgentFile(file: AgentFile) {
+  if (!filesAgent.value) return
+  try {
+    await deleteAgentFile(filesAgent.value.id, file.id)
+    agentFiles.value = agentFiles.value.filter((item) => item.id !== file.id)
+  } catch (error) {
+    fileError.value = error instanceof Error ? error.message : 'ลบไฟล์ไม่สำเร็จ'
+  }
+}
+
+function formatFileSize(bytes: number) {
+  if (bytes < 1024) return `${bytes} B`
+  if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
+}
+
+function closeMemory() {
+  memoryAgent.value = null
+  memories.value = []
+  memoryDraft.value = ''
+  memoryError.value = ''
+}
+
+async function saveMemory() {
+  if (!memoryAgent.value) return
+  const content = memoryDraft.value.trim()
+  if (!content) {
+    memoryError.value = 'กรุณากรอกความจำก่อนบันทึก'
+    return
+  }
+  const scope: AgentMemoryScope = props.currentChatId && memoryScope.value === 'chat' ? 'chat' : 'agent'
+  memorySaving.value = true
+  memoryError.value = ''
+  try {
+    const memory = await createAgentMemory(memoryAgent.value.id, {
+      content,
+      scope,
+      conversationId: scope === 'chat' ? props.currentChatId : null,
+    })
+    memories.value.unshift(memory)
+    memoryDraft.value = ''
+  } catch (error) {
+    memoryError.value = error instanceof Error ? error.message : 'บันทึกความจำไม่สำเร็จ'
+  } finally {
+    memorySaving.value = false
+  }
+}
+
+async function removeMemory(memory: AgentMemory) {
+  if (!memoryAgent.value) return
+  try {
+    await deleteAgentMemory(memoryAgent.value.id, memory.id)
+    memories.value = memories.value.filter((item) => item.id !== memory.id)
+  } catch (error) {
+    memoryError.value = error instanceof Error ? error.message : 'ลบความจำไม่สำเร็จ'
+  }
+}
+
+function closeAssignEditor() {
+  assigningAgent.value = null
+  tempAssignedChats.value = []
+}
+
+function toggleAssignedChat(chatId: string) {
+  if (tempAssignedChats.value.includes(chatId)) {
+    tempAssignedChats.value = tempAssignedChats.value.filter((id) => id !== chatId)
+  } else {
+    tempAssignedChats.value.push(chatId)
+  }
+}
+
+function saveAssignments() {
+  if (!assigningAgent.value || tempAssignedChats.value.length === 0) return
+  emit('assignChats', assigningAgent.value.id, [...tempAssignedChats.value])
+  closeAssignEditor()
 }
 
 function savePermissions() {
@@ -180,6 +367,12 @@ function startCreateNew() {
   currentTab.value = 'create'
 }
 
+function startEditAgent(agent: AgentProfile) {
+  startCustomizeAgent(agent)
+  editingCustomAgentId.value = agent.id
+  newName.value = agent.name
+}
+
 function startCustomizeAgent(agent: AgentProfile) {
   newName.value = agent.isCustom
     ? agent.name
@@ -230,6 +423,9 @@ function handleCreateAgent() {
   const personalityObj = personalities.find((p) => p.id === newPersonality.value)
   const categoryObj = categories.find((c) => c.id === newCategory.value)
 
+  const existing = editingCustomAgentId.value
+    ? agentsList.value.find((agent) => agent.id === editingCustomAgentId.value)
+    : null
   const partialAgent = {
     name: newName.value.trim(),
     role: newRole.value.trim(),
@@ -239,11 +435,11 @@ function handleCreateAgent() {
     personalityLabel: personalityObj?.label ?? 'วิเคราะห์แม่นยำ',
     description: newDescription.value.trim() || 'ผู้ช่วยเฉพาะทางประจำร้าน',
     systemPrompt: newPrompt.value.trim() || 'คุณคือผู้ช่วยเฉพาะทางสำหรับธุรกิจ ให้คำแนะนำอย่างเชี่ยวชาญ',
-    color: '#111827',
+    color: existing?.color ?? '#111827',
     specialtyTags: tags.length ? tags : ['เฉพาะทาง'],
-    enabled: true,
-    chatScope: 'all' as const,
-    allowedChatIds: [],
+    enabled: existing?.enabled ?? true,
+    chatScope: existing?.chatScope ?? 'all',
+    allowedChatIds: existing?.allowedChatIds ?? [],
   }
 
   const generatedLogic = generateCustomExpertiseLogic(partialAgent)
@@ -284,7 +480,7 @@ function handleCreateAgent() {
             กลับ
           </button>
           <div class="flex items-center gap-2">
-            <AgentAvatar :name="inspectingAgent.name" :color="inspectingAgent.color" size="xs" />
+            <AgentAvatar :name="inspectingAgent.name" :color="inspectingAgent.color" :config="inspectingAgent.avatarConfig" size="xs" />
             <span class="text-xs font-semibold text-ink">{{ inspectingAgent.name }}</span>
           </div>
         </div>
@@ -292,7 +488,7 @@ function handleCreateAgent() {
         <!-- Identity -->
         <div class="flex items-center justify-between rounded-xl bg-neutral-50 px-3.5 py-3 border border-black/[0.04]">
           <div class="flex items-center gap-2.5">
-            <AgentAvatar :name="inspectingAgent.name" :color="inspectingAgent.color" size="md" />
+            <AgentAvatar :name="inspectingAgent.name" :color="inspectingAgent.color" :config="inspectingAgent.avatarConfig" size="md" />
             <div>
               <div class="flex items-center gap-2">
                 <h4 class="text-xs font-bold text-ink">{{ inspectingAgent.name }}</h4>
@@ -391,6 +587,34 @@ function handleCreateAgent() {
             <button
               type="button"
               class="text-xs text-muted hover:text-ink transition"
+              @click="emit('editAvatar', inspectingAgent)"
+            >
+              สร้าง PFP
+            </button>
+            <button
+              type="button"
+              class="text-xs text-muted hover:text-ink transition"
+              @click="openFiles(inspectingAgent)"
+            >
+              ไฟล์
+            </button>
+            <button
+              type="button"
+              class="text-xs text-muted hover:text-ink transition"
+              @click="openMemory(inspectingAgent)"
+            >
+              ความจำ
+            </button>
+            <button
+              type="button"
+              class="text-xs text-muted hover:text-ink transition"
+              @click="openAssignEditor(inspectingAgent)"
+            >
+              Assign ให้แชท
+            </button>
+            <button
+              type="button"
+              class="text-xs text-muted hover:text-ink transition"
               @click="openPermissionEditor(inspectingAgent)"
             >
               สิทธิ์แชท
@@ -398,15 +622,23 @@ function handleCreateAgent() {
             <button
               type="button"
               class="text-xs text-muted hover:text-ink transition"
-              @click="startCustomizeAgent(inspectingAgent)"
+              @click="startEditAgent(inspectingAgent)"
             >
-              {{ inspectingAgent.isCustom ? 'แก้ไข' : 'ปรับแต่งฉบับร้านฉัน' }}
+              แก้ไข Agent
             </button>
           </div>
 
-          <AppButton size="sm" variant="secondary" @click="closeLogicInspector">
-            ปิด
-          </AppButton>
+          <div class="flex items-center gap-2">
+            <AppButton
+              size="sm"
+              @click="emit('startChat', inspectingAgent.id)"
+            >
+              แชทกับ Agent นี้
+            </AppButton>
+            <AppButton size="sm" variant="secondary" @click="closeLogicInspector">
+              ปิด
+            </AppButton>
+          </div>
         </div>
       </div>
 
@@ -505,6 +737,239 @@ function handleCreateAgent() {
         </div>
       </div>
 
+      <!-- 2.5 BULK ASSIGN SUBVIEW -->
+      <div v-else-if="assigningAgent" class="space-y-4">
+        <div class="flex items-center justify-between border-b border-black/[0.06] pb-3">
+          <button
+            type="button"
+            class="flex items-center gap-1.5 text-xs text-muted hover:text-ink transition"
+            @click="closeAssignEditor"
+          >
+            <ArrowLeft class="h-3.5 w-3.5" />
+            กลับ
+          </button>
+          <span class="text-xs font-semibold text-ink">Assign: {{ assigningAgent.name }}</span>
+        </div>
+
+        <div class="flex items-center gap-2.5 rounded-xl bg-neutral-50 px-3.5 py-3">
+          <AgentAvatar :name="assigningAgent.name" :color="assigningAgent.color" :config="assigningAgent.avatarConfig" size="md" />
+          <div class="min-w-0">
+            <p class="truncate text-xs font-bold text-ink">{{ assigningAgent.name }}</p>
+            <p class="truncate text-[11px] text-muted">เลือกแชทที่ต้องการให้ Agent นี้เป็นผู้ตอบ</p>
+          </div>
+        </div>
+
+        <div v-if="conversations.length === 0" class="rounded-xl bg-neutral-50 p-4 text-center text-xs text-muted">
+          ยังไม่มีประวัติการสนทนา
+        </div>
+
+        <div v-else class="max-h-64 overflow-y-auto rounded-xl border border-black/[0.06] divide-y divide-black/[0.04] bg-white">
+          <div
+            v-for="chat in conversations"
+            :key="chat.id"
+            class="flex items-center justify-between p-2.5 text-xs transition cursor-pointer hover:bg-neutral-50"
+            @click="toggleAssignedChat(chat.id)"
+          >
+            <div class="flex items-center gap-2 min-w-0 pr-2">
+              <component
+                :is="tempAssignedChats.includes(chat.id) ? CheckSquare : Square"
+                class="h-3.5 w-3.5 shrink-0 text-ink"
+              />
+              <span class="truncate text-ink font-medium">{{ chat.title }}</span>
+            </div>
+            <span class="text-[10px] text-muted shrink-0">
+              {{ tempAssignedChats.includes(chat.id) ? 'เลือก' : 'ไม่เลือก' }}
+            </span>
+          </div>
+        </div>
+
+        <div class="flex items-center justify-between pt-2 border-t border-black/[0.06]">
+          <span class="text-[10.5px] text-muted">
+            เลือกแล้ว {{ tempAssignedChats.length }} แชท
+          </span>
+          <div class="flex items-center gap-2">
+            <AppButton variant="secondary" size="sm" @click="closeAssignEditor">
+              ยกเลิก
+            </AppButton>
+            <AppButton size="sm" :disabled="tempAssignedChats.length === 0" @click="saveAssignments">
+              Assign
+            </AppButton>
+          </div>
+        </div>
+      </div>
+
+      <!-- 2.5 FILE KNOWLEDGE SUBVIEW -->
+      <div v-else-if="filesAgent" class="space-y-4">
+        <div class="flex items-center justify-between border-b border-black/[0.06] pb-3">
+          <button
+            type="button"
+            class="flex items-center gap-1.5 text-xs text-muted hover:text-ink transition"
+            @click="closeFiles"
+          >
+            <ArrowLeft class="h-3.5 w-3.5" />
+            กลับ
+          </button>
+          <span class="text-xs font-semibold text-ink">ไฟล์ความรู้: {{ filesAgent.name }}</span>
+        </div>
+
+        <div class="flex items-center gap-2.5 rounded-xl bg-neutral-50 px-3.5 py-3">
+          <AgentAvatar :name="filesAgent.name" :color="filesAgent.color" :config="filesAgent.avatarConfig" size="md" />
+          <div class="min-w-0 flex-1">
+            <p class="truncate text-xs font-bold text-ink">{{ filesAgent.name }}</p>
+            <p class="text-[11px] text-muted">ไฟล์จะถูกใช้เป็นความรู้ประกอบการตอบของ Agent</p>
+          </div>
+        </div>
+
+        <input
+          ref="fileInput"
+          type="file"
+          class="sr-only"
+          accept=".txt,.csv,.md,.markdown,.json,.tsv,text/plain,text/csv,text/markdown,application/json"
+          @change="handleAgentFileChange"
+        />
+        <button
+          type="button"
+          class="flex w-full flex-col items-center justify-center gap-1 rounded-xl border border-dashed border-black/15 bg-neutral-50 px-4 py-5 text-center transition hover:border-black/30 hover:bg-white disabled:opacity-50"
+          :disabled="fileUploading"
+          @click="pickAgentFile"
+        >
+          <Upload class="h-4 w-4 text-muted" aria-hidden="true" />
+          <span class="text-[11.5px] font-semibold text-ink">
+            {{ fileUploading ? 'กำลังอัปโหลด...' : 'อัปโหลดไฟล์ความรู้' }}
+          </span>
+          <span class="text-[10px] text-muted">CSV, TXT, MD, JSON · สูงสุด 1 MB</span>
+        </button>
+        <p v-if="fileError" class="text-[11px] text-danger">{{ fileError }}</p>
+
+        <div v-if="fileLoading" class="space-y-2">
+          <div v-for="index in 3" :key="index" class="skeleton h-12 rounded-xl" />
+        </div>
+        <div v-else-if="agentFiles.length === 0" class="rounded-xl border border-dashed border-neutral-200 p-5 text-center text-xs text-muted">
+          ยังไม่มีไฟล์ความรู้สำหรับ Agent นี้
+        </div>
+        <div v-else class="space-y-2">
+          <div
+            v-for="file in agentFiles"
+            :key="file.id"
+            class="flex items-center gap-2 rounded-xl border border-black/[0.06] bg-white p-3"
+          >
+            <span class="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-neutral-100 text-ink">
+              <FileText class="h-4 w-4" aria-hidden="true" />
+            </span>
+            <div class="min-w-0 flex-1">
+              <p class="truncate text-[11.5px] font-medium text-ink">{{ file.title }}</p>
+              <p class="text-[10px] text-muted">{{ formatFileSize(file.sizeBytes) }} · {{ file.createdAt.slice(0, 10) }}</p>
+            </div>
+            <button
+              type="button"
+              class="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-neutral-400 transition hover:bg-red-50 hover:text-red-600"
+              aria-label="ลบไฟล์"
+              title="ลบไฟล์"
+              @click="removeAgentFile(file)"
+            >
+              <Trash2 class="h-3.5 w-3.5" aria-hidden="true" />
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <!-- 2.6 MEMORY SUBVIEW -->
+      <div v-else-if="memoryAgent" class="space-y-4">
+        <div class="flex items-center justify-between border-b border-black/[0.06] pb-3">
+          <button
+            type="button"
+            class="flex items-center gap-1.5 text-xs text-muted hover:text-ink transition"
+            @click="closeMemory"
+          >
+            <ArrowLeft class="h-3.5 w-3.5" />
+            กลับ
+          </button>
+          <span class="text-xs font-semibold text-ink">ความจำ: {{ memoryAgent.name }}</span>
+        </div>
+
+        <div class="flex items-center gap-2.5 rounded-xl bg-neutral-50 px-3.5 py-3">
+          <AgentAvatar :name="memoryAgent.name" :color="memoryAgent.color" :config="memoryAgent.avatarConfig" size="md" />
+          <div class="min-w-0">
+            <p class="truncate text-xs font-bold text-ink">{{ memoryAgent.name }}</p>
+            <p class="text-[11px] text-muted">ความจำจะถูกส่งให้ Agent ทุกครั้งที่ตอบ</p>
+          </div>
+        </div>
+
+        <div class="space-y-2 rounded-xl border border-black/[0.06] p-3">
+          <textarea
+            v-model="memoryDraft"
+            rows="3"
+            maxlength="2000"
+            placeholder="เช่น เป้าหมายหลักคือเพิ่มกำไร 10% ภายใน 6 เดือน / ลูกค้าหลักเป็นออฟฟิศใกล้ร้าน"
+            class="w-full resize-none rounded-lg bg-neutral-50 px-3 py-2 text-xs leading-relaxed text-ink placeholder:text-muted focus:bg-white focus:outline-none focus:ring-1 focus:ring-black"
+          />
+          <div class="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+            <div v-if="currentChatId" class="flex items-center gap-1.5">
+              <button
+                type="button"
+                :class="[
+                  'rounded-full px-2.5 py-1 text-[10.5px] font-medium transition',
+                  memoryScope === 'agent' ? 'bg-black text-white' : 'bg-neutral-100 text-muted hover:text-ink',
+                ]"
+                @click="memoryScope = 'agent'"
+              >
+                ทุกแชท
+              </button>
+              <button
+                type="button"
+                :class="[
+                  'rounded-full px-2.5 py-1 text-[10.5px] font-medium transition',
+                  memoryScope === 'chat' ? 'bg-black text-white' : 'bg-neutral-100 text-muted hover:text-ink',
+                ]"
+                @click="memoryScope = 'chat'"
+              >
+                เฉพาะแชทนี้
+              </button>
+            </div>
+            <span v-else class="text-[10.5px] text-muted">ความจำนี้ใช้กับทุกแชทของ Agent</span>
+            <button
+              type="button"
+              class="inline-flex h-8 items-center justify-center rounded-full bg-black px-4 text-[11.5px] font-semibold text-white transition hover:bg-neutral-800 disabled:opacity-40"
+              :disabled="memorySaving || !memoryDraft.trim()"
+              @click="saveMemory"
+            >
+              {{ memorySaving ? 'กำลังบันทึก...' : 'เพิ่มความจำ' }}
+            </button>
+          </div>
+          <p v-if="memoryError" class="text-[11px] text-danger">{{ memoryError }}</p>
+        </div>
+
+        <div v-if="memoryLoading" class="space-y-2">
+          <div v-for="index in 3" :key="index" class="skeleton h-12 rounded-xl" />
+        </div>
+        <div v-else-if="memories.length === 0" class="rounded-xl border border-dashed border-neutral-200 p-5 text-center text-xs text-muted">
+          ยังไม่มีความจำสำหรับ Agent นี้
+        </div>
+        <div v-else class="space-y-2">
+          <div
+            v-for="memory in memories"
+            :key="memory.id"
+            class="group/memory flex items-start gap-2 rounded-xl border border-black/[0.06] bg-white p-3"
+          >
+            <div class="min-w-0 flex-1">
+              <p class="whitespace-pre-wrap text-[11.5px] leading-relaxed text-ink">{{ memory.content }}</p>
+              <p class="mt-1 text-[10px] text-muted">
+                {{ memory.scope === 'chat' ? 'เฉพาะแชท' : 'ทุกแชท' }} · {{ memory.createdAt.slice(0, 10) }}
+              </p>
+            </div>
+            <button
+              type="button"
+              class="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-neutral-400 transition hover:bg-red-50 hover:text-red-600"
+              aria-label="ลบความจำ"
+              title="ลบความจำ"
+              @click="removeMemory(memory)"
+            >
+              <Trash2 class="h-3.5 w-3.5" aria-hidden="true" />
+            </button>
+          </div>
+        </div>
+      </div>
+
       <!-- 3. MAIN TABS VIEW (MINIMAL) -->
       <div v-else class="space-y-4">
         <!-- Minimal Segmented Tab Control -->
@@ -562,7 +1027,7 @@ function handleCreateAgent() {
                 <div class="flex items-start justify-between gap-2">
                   <div class="min-w-0">
                     <div class="flex items-center gap-2">
-                      <AgentAvatar :name="agent.name" :color="agent.color" size="sm" />
+                      <AgentAvatar :name="agent.name" :color="agent.color" :config="agent.avatarConfig" size="sm" />
                       <div class="min-w-0">
                         <h4 class="text-xs font-bold text-ink truncate">{{ agent.name }}</h4>
                         <p class="text-[11px] text-muted truncate mt-0.5">{{ agent.role }}</p>
@@ -605,6 +1070,51 @@ function handleCreateAgent() {
                   <button
                     type="button"
                     class="inline-flex h-6 w-6 items-center justify-center rounded-md text-muted transition hover:bg-neutral-100 hover:text-ink"
+                    aria-label="เริ่มแชทกับ Agent"
+                    title="แชทกับ Agent"
+                    @click="emit('startChat', agent.id)"
+                  >
+                    <MessageSquare class="h-3.5 w-3.5" aria-hidden="true" />
+                  </button>
+                  <button
+                    type="button"
+                    class="inline-flex h-6 w-6 items-center justify-center rounded-md text-muted transition hover:bg-neutral-100 hover:text-ink"
+                    aria-label="สร้าง PFP ของ Agent"
+                    title="สร้าง PFP"
+                    @click="emit('editAvatar', agent)"
+                  >
+                    <Palette class="h-3.5 w-3.5" aria-hidden="true" />
+                  </button>
+                  <button
+                    type="button"
+                    class="inline-flex h-6 w-6 items-center justify-center rounded-md text-muted transition hover:bg-neutral-100 hover:text-ink"
+                    aria-label="ไฟล์ของ Agent"
+                    title="ไฟล์"
+                    @click="openFiles(agent)"
+                  >
+                    <FileText class="h-3.5 w-3.5" aria-hidden="true" />
+                  </button>
+                  <button
+                    type="button"
+                    class="inline-flex h-6 w-6 items-center justify-center rounded-md text-muted transition hover:bg-neutral-100 hover:text-ink"
+                    aria-label="ความจำของ Agent"
+                    title="ความจำ"
+                    @click="openMemory(agent)"
+                  >
+                    <Database class="h-3.5 w-3.5" aria-hidden="true" />
+                  </button>
+                  <button
+                    type="button"
+                    class="inline-flex h-6 w-6 items-center justify-center rounded-md text-muted transition hover:bg-neutral-100 hover:text-ink"
+                    aria-label="Assign Agent ให้หลายแชท"
+                    title="Assign ให้แชท"
+                    @click="openAssignEditor(agent)"
+                  >
+                    <Users class="h-3.5 w-3.5" aria-hidden="true" />
+                  </button>
+                  <button
+                    type="button"
+                    class="inline-flex h-6 w-6 items-center justify-center rounded-md text-muted transition hover:bg-neutral-100 hover:text-ink"
                     aria-label="ดูตรรกะของ Agent"
                     title="ตรรกะ"
                     @click="openLogicInspector(agent)"
@@ -625,7 +1135,7 @@ function handleCreateAgent() {
                     class="inline-flex h-6 w-6 items-center justify-center rounded-md text-muted transition hover:bg-neutral-100 hover:text-ink"
                     aria-label="ปรับแต่ง Agent"
                     title="ปรับแต่ง"
-                    @click="startCustomizeAgent(agent)"
+                    @click="startEditAgent(agent)"
                   >
                     <Edit3 class="h-3.5 w-3.5" aria-hidden="true" />
                   </button>
@@ -688,7 +1198,7 @@ function handleCreateAgent() {
                 <div class="flex items-start justify-between gap-2">
                   <div class="min-w-0">
                     <div class="flex items-center gap-2">
-                      <AgentAvatar :name="agent.name" :color="agent.color" size="sm" />
+                      <AgentAvatar :name="agent.name" :color="agent.color" :config="agent.avatarConfig" size="sm" />
                       <div class="min-w-0">
                         <h4 class="text-xs font-bold text-ink truncate">{{ agent.name }}</h4>
                         <p class="text-[11px] text-muted truncate mt-0.5">{{ agent.role }}</p>

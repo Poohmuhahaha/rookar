@@ -4,6 +4,8 @@ import type {
   AiStreamEvent,
   BusinessProfile,
   ChatMessage,
+  ChatHandoff,
+  ChatPlan,
   Conversation,
   DashboardSummary,
   DataSource,
@@ -180,12 +182,28 @@ export type AiChatOptions = {
   language?: 'th' | 'en'
   specialistRole?: SpecialistType
   agentIds?: string[]
+  agentId?: string
+  teamMode?: boolean
+  teamAgentIds?: string[]
+  handoff?: ChatHandoff | null
   history?: { role: 'user' | 'assistant'; content: string }[]
   attachment?: { name: string; content: string } | null
   conversationId?: string
   mediaIds?: string[]
   messageId?: string
   signal?: AbortSignal
+}
+
+export async function planChatReply(
+  question: string,
+  agentIds: string[],
+  language: 'th' | 'en' = 'th',
+): Promise<ChatPlan> {
+  const data = await apiFetch<{ plan: ChatPlan }>('/chat/plan', {
+    method: 'POST',
+    body: JSON.stringify({ question, agentIds, language }),
+  })
+  return data.plan
 }
 
 export async function* streamAiReply(
@@ -202,6 +220,10 @@ export async function* streamAiReply(
       language: options.language ?? 'th',
       specialistRole: options.specialistRole ?? 'general',
       agentIds: options.agentIds ?? [],
+      agentId: options.agentId ?? undefined,
+      teamMode: options.teamMode ?? false,
+      teamAgentIds: options.teamAgentIds ?? [],
+      handoff: options.handoff ?? null,
       history: options.history ?? [],
       attachment: options.attachment ?? null,
       conversationId: options.conversationId ?? undefined,

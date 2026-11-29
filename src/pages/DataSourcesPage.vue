@@ -262,7 +262,7 @@ function downloadTemplate() {
     </div>
     </dl>
 
-  <section class="order-3 min-w-0 card-fade-static xl:col-start-2 xl:row-start-2">
+  <section class="order-3 min-w-0 overflow-hidden rounded-[24px] data-table-surface xl:col-start-2 xl:row-start-2 xl:self-start">
     <div class="relative z-10">
 
     <div v-if="isPending" class="p-4">
@@ -301,7 +301,7 @@ function downloadTemplate() {
       <table class="w-full min-w-[720px] table-fixed text-left">
         <caption class="sr-only">รายการแหล่งข้อมูลทางธุรกิจ</caption>
         <thead>
-          <tr class="border-b border-ink-100 bg-surface text-[12px] font-semibold text-ink-soft">
+          <tr class="border-b border-black/[0.06] bg-black/[0.035] text-[12px] font-semibold text-ink-soft">
             <th class="whitespace-nowrap px-5 py-3.5">แหล่งข้อมูล</th>
             <th class="w-[120px] whitespace-nowrap px-3 py-3.5">ประเภท</th>
             <th class="w-[110px] whitespace-nowrap px-3 py-3.5 text-right">จำนวนแถว</th>
@@ -314,12 +314,12 @@ function downloadTemplate() {
           <tr
             v-for="source in pagedSources"
             :key="source.id"
-            class="cursor-pointer bg-surface transition-colors hover:bg-[#eceef1]"
+            class="cursor-pointer bg-transparent transition-colors hover:bg-white/40"
             @click="router.navigate({ to: `/app/data-sources/${source.id}` })"
           >
             <td class="px-5 py-4">
               <div class="flex items-center gap-3">
-                <span class="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-surface">
+                <span class="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-white/45">
                   <FileSpreadsheet class="h-4 w-4 text-ink-soft" aria-hidden="true" />
                 </span>
                 <div class="min-w-0">
@@ -368,7 +368,7 @@ function downloadTemplate() {
       <li
         v-for="source in pagedSources"
         :key="source.id"
-        class="cursor-pointer bg-surface transition-colors hover:bg-[#eceef1]"
+        class="cursor-pointer bg-transparent transition-colors hover:bg-white/40"
         @click="router.navigate({ to: `/app/data-sources/${source.id}` })"
       >
         <div class="flex items-start gap-3 p-4">
@@ -405,7 +405,7 @@ function downloadTemplate() {
       </li>
     </ul>
 
-    <div v-if="filtered.length && sources?.length" class="flex flex-col gap-2 bg-canvas px-4 py-3 text-[11px] text-muted sm:flex-row sm:items-center sm:justify-between">
+    <div v-if="filtered.length && sources?.length" class="flex flex-col gap-2 bg-transparent px-4 py-3 text-[11px] text-muted sm:flex-row sm:items-center sm:justify-between">
       <p>
         แสดง {{ rangeStart }}–{{ rangeEnd }} จาก {{ filtered.length }} รายการ
         <span v-if="lastUpdated"> · อัปเดตล่าสุด {{ timeAgo(lastUpdated) }}</span>

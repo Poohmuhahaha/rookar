@@ -48,6 +48,7 @@ type RunParams = {
   signal?: AbortSignal
   maxOutputTokens?: number
   images?: ChatImageInput[]
+  allowConsultation?: boolean
 }
 
 const MAX_STEPS = 5
@@ -59,6 +60,7 @@ async function* streamCompletion(
   signal: AbortSignal | undefined,
   sessionId: string | undefined,
   maxOutputTokens = 1200,
+  allowConsultation = true,
 ): AsyncGenerator<CompletionEvent> {
   const controller = new AbortController()
   const timeout = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS)
@@ -76,7 +78,9 @@ async function* streamCompletion(
       max_tokens: maxOutputTokens,
     }
     if (useTools) {
-      body.tools = TOOL_SCHEMAS
+      body.tools = allowConsultation
+        ? TOOL_SCHEMAS
+        : TOOL_SCHEMAS.filter((tool) => tool.function.name !== 'consult_agent')
       body.tool_choice = 'auto'
     }
 
@@ -220,6 +224,7 @@ export async function* runToolCallingAgent(params: RunParams): AsyncGenerator<Ai
         params.signal,
         params.sessionId,
         params.maxOutputTokens,
+        params.allowConsultation !== false,
       )) {
         if (event.type === 'token') {
           content += event.value
@@ -238,6 +243,7 @@ export async function* runToolCallingAgent(params: RunParams): AsyncGenerator<Ai
           params.signal,
           params.sessionId,
           params.maxOutputTokens,
+          params.allowConsultation !== false,
         )) {
           if (event.type === 'token') {
             fallbackContent += event.value
@@ -306,6 +312,10 @@ export async function* runToolCallingAgent(params: RunParams): AsyncGenerator<Ai
     )
 
     for (const item of results) {
+      if (item.result.usage) {
+        usage.inputTokens += item.result.usage.inputTokens
+        usage.outputTokens += item.result.usage.outputTokens
+      }
       yield {
         type: 'tool_result',
         tool: {
@@ -314,6 +324,7 @@ export async function* runToolCallingAgent(params: RunParams): AsyncGenerator<Ai
           label: TOOL_MAP.get(item.call.name)?.label ?? item.call.name,
           status: item.result.error ? 'error' : 'done',
           summary: item.result.summary,
+          details: item.result.details,
         },
       }
     }
