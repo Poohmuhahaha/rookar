@@ -3,6 +3,7 @@ import { beforeAll, describe, expect, it } from 'bun:test'
 process.env.DATABASE_URL = ':memory:'
 process.env.NODE_ENV = 'test'
 process.env.AI_PROVIDER = 'mock'
+process.env.AI_API_KEY = ''
 process.env.OPENAI_API_KEY = ''
 process.env.MEDIA_DIR = `/tmp/rookar-media-test-${process.pid}`
 

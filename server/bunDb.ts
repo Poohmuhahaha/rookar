@@ -81,7 +81,7 @@ function createBunSqlClient(databaseUrl: string): SqlClient {
 }
 
 function processConfig(overrides: Partial<RuntimeConfig> = {}): RuntimeConfig {
-  const openaiApiKey = overrides.openaiApiKey ?? process.env.OPENAI_API_KEY ?? ''
+  const openaiApiKey = overrides.openaiApiKey ?? process.env.AI_API_KEY ?? process.env.OPENAI_API_KEY ?? ''
   const aiProvider = (
     overrides.aiProvider ??
     process.env.AI_PROVIDER ??
@@ -97,9 +97,9 @@ function processConfig(overrides: Partial<RuntimeConfig> = {}): RuntimeConfig {
     appUrl: overrides.appUrl ?? process.env.APP_URL ?? 'http://localhost:8090',
     aiProvider,
     openaiApiKey,
-    openaiModel: overrides.openaiModel ?? process.env.OPENAI_MODEL ?? 'gpt-4.1-mini',
-    openaiBaseUrl: overrides.openaiBaseUrl ?? process.env.OPENAI_BASE_URL ?? 'https://api.openai.com/v1',
-    openaiUserAgent: overrides.openaiUserAgent ?? process.env.OPENAI_USER_AGENT ?? 'rookar-agent/1.0',
+    openaiModel: overrides.openaiModel ?? process.env.AI_MODEL ?? process.env.OPENAI_MODEL ?? 'gpt-4.1-mini',
+    openaiBaseUrl: overrides.openaiBaseUrl ?? process.env.AI_BASE_URL ?? process.env.OPENAI_BASE_URL ?? 'https://api.openai.com/v1',
+    openaiUserAgent: overrides.openaiUserAgent ?? process.env.AI_USER_AGENT ?? process.env.OPENAI_USER_AGENT ?? 'rookar-agent/1.0',
     adminEmails: overrides.adminEmails ?? process.env.ADMIN_EMAILS ?? '',
     resendApiKey: overrides.resendApiKey ?? process.env.RESEND_API_KEY ?? '',
     mailFrom: overrides.mailFrom ?? process.env.MAIL_FROM ?? 'ROOKAR <no-reply@rookar.co>',

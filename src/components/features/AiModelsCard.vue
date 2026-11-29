@@ -224,7 +224,7 @@ onMounted(load)
         ใช้เป็นโมเดลหลักทันที
       </label>
       <p class="text-[10.5px] leading-relaxed text-muted">
-        API key ใช้ค่า OPENAI_API_KEY ของ Worker และจะไม่ถูกเก็บในฐานข้อมูล
+        API key ใช้ค่า AI_API_KEY ของ Worker และจะไม่ถูกเก็บในฐานข้อมูล
       </p>
     </div>
     <template #footer>

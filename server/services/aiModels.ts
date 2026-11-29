@@ -293,7 +293,7 @@ export async function testAiModel(input: Partial<AiModelInput> & { id?: string }
   if (!modelId) throw new Error('กรุณาระบุ Model ID')
   if (!baseUrl) throw new Error('กรุณาระบุ Base URL')
   if (!COMPATIBLE_PROVIDERS.has(provider.toLowerCase())) throw new Error('Provider นี้ยังไม่รองรับการทดสอบ')
-  if (!env.openaiApiKey) throw new Error('ยังไม่ได้ตั้งค่า OPENAI_API_KEY')
+  if (!env.openaiApiKey) throw new Error('ยังไม่ได้ตั้งค่า AI_API_KEY')
   const started = Date.now()
   const controller = new AbortController()
   const timeout = setTimeout(() => controller.abort(), 20_000)

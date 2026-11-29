@@ -16,6 +16,10 @@ export type WorkerEnv = {
   MEDIA?: R2BucketLike
   APP_URL?: string
   AI_PROVIDER?: string
+  AI_API_KEY?: string
+  AI_MODEL?: string
+  AI_BASE_URL?: string
+  AI_USER_AGENT?: string
   OPENAI_API_KEY?: string
   OPENAI_MODEL?: string
   OPENAI_BASE_URL?: string
@@ -26,7 +30,7 @@ export type WorkerEnv = {
 }
 
 function runtimeConfig(env: WorkerEnv, requestUrl: URL): RuntimeConfig {
-  const openaiApiKey = env.OPENAI_API_KEY ?? ''
+  const openaiApiKey = env.AI_API_KEY ?? env.OPENAI_API_KEY ?? ''
   return {
     port: 8787,
     databaseUrl: 'd1',
@@ -36,9 +40,9 @@ function runtimeConfig(env: WorkerEnv, requestUrl: URL): RuntimeConfig {
     appUrl: env.APP_URL ?? requestUrl.origin,
     aiProvider: (env.AI_PROVIDER ?? (openaiApiKey ? 'openai' : 'mock')).toLowerCase(),
     openaiApiKey,
-    openaiModel: env.OPENAI_MODEL ?? 'gpt-4.1-mini',
-    openaiBaseUrl: env.OPENAI_BASE_URL ?? 'https://api.openai.com/v1',
-    openaiUserAgent: env.OPENAI_USER_AGENT ?? 'rookar-agent/1.0',
+    openaiModel: env.AI_MODEL ?? env.OPENAI_MODEL ?? 'gpt-4.1-mini',
+    openaiBaseUrl: env.AI_BASE_URL ?? env.OPENAI_BASE_URL ?? 'https://api.openai.com/v1',
+    openaiUserAgent: env.AI_USER_AGENT ?? env.OPENAI_USER_AGENT ?? 'rookar-agent/1.0',
     adminEmails: env.ADMIN_EMAILS ?? '',
     resendApiKey: env.RESEND_API_KEY ?? '',
     mailFrom: env.MAIL_FROM ?? 'ROOKAR <no-reply@rookar.co>',
