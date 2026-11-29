@@ -18,6 +18,8 @@ import { meRoutes } from './routes/me'
 import { chatRoutes } from './routes/chat'
 import { mediaRoutes } from './routes/media'
 import { aiRoutes } from './routes/ai'
+import { aiModelRoutes } from './routes/aiModels'
+import { automationRoutes } from './routes/automations'
 
 export const app = new Hono<AppEnv>()
 
@@ -113,6 +115,8 @@ app.route('/api/me', meRoutes)
 app.route('/api/chat', chatRoutes)
 app.route('/api/media', mediaRoutes)
 app.route('/api/ai', aiRoutes)
+app.route('/api/admin/ai-models', aiModelRoutes)
+app.route('/api/automations', automationRoutes)
 
 app.notFound((c) => c.json({ error: 'not found' }, 404))
 app.onError((error, c) => {

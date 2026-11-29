@@ -28,6 +28,7 @@ import { apiFetch } from '@/lib/api/client'
 import { profileAvatar } from '@/lib/profile'
 import { uploadImage, type MediaDto } from '@/lib/media'
 import { getAiUsage, type AiUsage } from '@/lib/aiUsage'
+import AiModelsCard from '@/components/features/AiModelsCard.vue'
 import { locale, setLocale, t } from '@/lib/i18n'
 import { useToast } from '@/lib/toast'
 import type { Session } from '@/types'
@@ -396,6 +397,7 @@ async function signOut() {
           </p>
         </div>
       </article>
+      <AiModelsCard />
     </div>
 
 

@@ -8,6 +8,7 @@ import { industryWithData, listSources, profileForUser } from './sources'
 import { getMacroBenchmark } from './macro'
 import { loadAgentMemoryContext } from './agentMemories'
 import { loadAgentFileContext } from './agentFiles'
+import { getAiRuntimeConfig } from './aiModels'
 import { estimateTokens, getAiLimits } from './aiUsage'
 import { runToolCallingAgent } from './toolCalling'
 import type { ChatImage } from './media'
@@ -414,10 +415,9 @@ async function buildSystemPrompt(userId: string, context: ChatContext): Promise<
   return sections.join('\n\n')
 }
 
-const OPENAI_COMPATIBLE_PROVIDERS = new Set(['openai', 'opencode', 'opencode-go'])
-
-function mockProviderEnabled() {
-  return !OPENAI_COMPATIBLE_PROVIDERS.has(env.aiProvider) || !env.openaiApiKey
+async function mockProviderEnabled() {
+  const config = await getAiRuntimeConfig()
+  return config.provider === 'mock' || !config.apiKey
 }
 
 async function* streamOpenAi(
@@ -425,6 +425,7 @@ async function* streamOpenAi(
   signal?: AbortSignal,
   sessionId?: string,
 ): AsyncGenerator<AiStreamEvent> {
+  const config = await getAiRuntimeConfig()
   const controller = new AbortController()
   const timeout = setTimeout(() => controller.abort(), 60_000)
   if (signal) {
@@ -433,17 +434,17 @@ async function* streamOpenAi(
   }
 
   try {
-    const response = await fetch(`${env.openaiBaseUrl.replace(/\/$/, '')}/chat/completions`, {
+    const response = await fetch(`${config.baseUrl.replace(/\/$/, '')}/chat/completions`, {
       method: 'POST',
       headers: {
-        Authorization: `Bearer ${env.openaiApiKey}`,
+        Authorization: `Bearer ${config.apiKey}`,
         'Content-Type': 'application/json',
         Accept: 'text/event-stream',
-        'User-Agent': env.openaiUserAgent,
+        'User-Agent': config.userAgent,
         ...(sessionId ? { 'x-opencode-session': sessionId } : {}),
       },
       body: JSON.stringify({
-        model: env.openaiModel,
+        model: config.model,
         messages,
         stream: true,
         temperature: 0.4,
@@ -702,7 +703,7 @@ export async function* streamAnswer(userId: string, context: ChatContext): Async
   const summary = await getDashboard(userId, '6m', resolvedIndustry)
   const citations = summary ? await sourceCitations(userId, summary) : []
 
-  if (mockProviderEnabled()) {
+  if (await mockProviderEnabled()) {
     const answer = await buildAnswer(userId, context.question, resolvedIndustry)
     const prefix: string[] = []
     if (context.specialistRole && context.specialistRole !== 'general') {

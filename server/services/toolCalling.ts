@@ -1,5 +1,5 @@
 import type { AiStreamEvent } from '../../src/types'
-import { env } from '../env'
+import { getAiRuntimeConfig } from './aiModels'
 import { estimateTokens } from './aiUsage'
 import {
   TOOL_MAP,
@@ -62,6 +62,7 @@ async function* streamCompletion(
   maxOutputTokens = 1200,
   allowConsultation = true,
 ): AsyncGenerator<CompletionEvent> {
+  const config = await getAiRuntimeConfig()
   const controller = new AbortController()
   const timeout = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS)
   if (signal) {
@@ -71,7 +72,7 @@ async function* streamCompletion(
 
   try {
     const body: Record<string, unknown> = {
-      model: env.openaiModel,
+      model: config.model,
       messages,
       stream: true,
       temperature: 0.3,
@@ -84,13 +85,13 @@ async function* streamCompletion(
       body.tool_choice = 'auto'
     }
 
-    const response = await fetch(`${env.openaiBaseUrl.replace(/\/$/, '')}/chat/completions`, {
+    const response = await fetch(`${config.baseUrl.replace(/\/$/, '')}/chat/completions`, {
       method: 'POST',
       headers: {
-        Authorization: `Bearer ${env.openaiApiKey}`,
+        Authorization: `Bearer ${config.apiKey}`,
         'Content-Type': 'application/json',
         Accept: 'text/event-stream',
-        'User-Agent': env.openaiUserAgent,
+        'User-Agent': config.userAgent,
         ...(sessionId ? { 'x-opencode-session': sessionId } : {}),
       },
       body: JSON.stringify(body),

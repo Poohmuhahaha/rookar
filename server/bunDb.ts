@@ -100,6 +100,7 @@ function processConfig(overrides: Partial<RuntimeConfig> = {}): RuntimeConfig {
     openaiModel: overrides.openaiModel ?? process.env.OPENAI_MODEL ?? 'gpt-4.1-mini',
     openaiBaseUrl: overrides.openaiBaseUrl ?? process.env.OPENAI_BASE_URL ?? 'https://api.openai.com/v1',
     openaiUserAgent: overrides.openaiUserAgent ?? process.env.OPENAI_USER_AGENT ?? 'rookar-agent/1.0',
+    adminEmails: overrides.adminEmails ?? process.env.ADMIN_EMAILS ?? '',
     resendApiKey: overrides.resendApiKey ?? process.env.RESEND_API_KEY ?? '',
     mailFrom: overrides.mailFrom ?? process.env.MAIL_FROM ?? 'ROOKAR <no-reply@rookar.co>',
     resetTokenTtlMs: overrides.resetTokenTtlMs ?? 1000 * 60 * 30,

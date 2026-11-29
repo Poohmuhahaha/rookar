@@ -3,6 +3,7 @@ import { createD1SqlClient, type D1DatabaseLike } from './db'
 import { setMediaStore } from './media'
 import { R2MediaStore, type R2BucketLike } from './media/r2'
 import { cleanupMedia } from './services/media'
+import { runDueRoutines } from './services/automations'
 import { setRuntime, type RuntimeConfig } from './runtime'
 
 type AssetsBinding = {
@@ -19,6 +20,7 @@ export type WorkerEnv = {
   OPENAI_MODEL?: string
   OPENAI_BASE_URL?: string
   OPENAI_USER_AGENT?: string
+  ADMIN_EMAILS?: string
   RESEND_API_KEY?: string
   MAIL_FROM?: string
 }
@@ -37,6 +39,7 @@ function runtimeConfig(env: WorkerEnv, requestUrl: URL): RuntimeConfig {
     openaiModel: env.OPENAI_MODEL ?? 'gpt-4.1-mini',
     openaiBaseUrl: env.OPENAI_BASE_URL ?? 'https://api.openai.com/v1',
     openaiUserAgent: env.OPENAI_USER_AGENT ?? 'rookar-agent/1.0',
+    adminEmails: env.ADMIN_EMAILS ?? '',
     resendApiKey: env.RESEND_API_KEY ?? '',
     mailFrom: env.MAIL_FROM ?? 'ROOKAR <no-reply@rookar.co>',
     resetTokenTtlMs: 1000 * 60 * 30,
@@ -64,5 +67,6 @@ export default {
     setRuntime(createD1SqlClient(env.DB), runtimeConfig(env, url))
     if (env.MEDIA) setMediaStore(new R2MediaStore(env.MEDIA))
     await cleanupMedia()
+    await runDueRoutines()
   },
 }

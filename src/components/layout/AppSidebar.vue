@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onUnmounted, ref, watch, type Ref } from 'vue'
 import { Link, useRouterState } from '@tanstack/vue-router'
-import { ChevronsUpDown, Database, Globe2, LayoutDashboard, Sparkles, X } from '@lucide/vue'
+import { CalendarClock, ChevronsUpDown, Database, Globe2, LayoutDashboard, Sparkles, X } from '@lucide/vue'
 import BrandLogo from '@/components/brand/BrandLogo.vue'
 import ProfileCardButton from '@/components/layout/ProfileCardButton.vue'
 import { getSession } from '@/lib/mockApi'
@@ -56,6 +56,7 @@ const mainNav = [
   { to: '/app', label: 'ภาพรวมธุรกิจ', icon: LayoutDashboard, exact: true },
   { to: '/app/industry', label: 'เศรษฐกิจ & อุตสาหกรรม', icon: Globe2, exact: false },
   { to: '/app/assistant', label: 'ผู้ช่วย AI', icon: Sparkles, exact: false },
+  { to: '/app/automations', label: 'งานอัตโนมัติ', icon: CalendarClock, exact: false },
   { to: '/app/data-sources', label: 'แหล่งข้อมูล', icon: Database, exact: false },
 ]
 

@@ -387,3 +387,80 @@ export interface AgentProfile {
   allowedChatIds?: string[]
   expertiseLogic?: AgentExpertiseLogic
 }
+
+export interface AiModel {
+  id: string
+  provider: string
+  modelId: string
+  label: string
+  baseUrl: string
+  capabilities: string[]
+  contextWindow?: number | null
+  inputCostPerMillion?: number | null
+  outputCostPerMillion?: number | null
+  isActive: boolean
+  isDefault: boolean
+  fallbackModelId?: string | null
+  createdAt: string
+  updatedAt: string
+}
+
+export interface AiModelTestResult {
+  ok: boolean
+  modelId: string
+  latencyMs: number
+  status?: number
+  message?: string
+}
+
+export type RoutineSchedule = 'manual' | 'daily' | 'weekly'
+
+export interface Routine {
+  id: string
+  agentId?: string | null
+  name: string
+  prompt: string
+  schedule: RoutineSchedule
+  timeOfDay: string
+  weekday?: number | null
+  enabled: boolean
+  requiresApproval: boolean
+  nextRunAt?: string | null
+  lastRunAt?: string | null
+  createdAt: string
+  updatedAt: string
+}
+
+export interface RoutineRun {
+  id: string
+  routineId: string
+  status: string
+  output?: string | null
+  error?: string | null
+  inputTokens: number
+  outputTokens: number
+  startedAt: string
+  finishedAt?: string | null
+  createdAt: string
+}
+
+export interface Approval {
+  id: string
+  routineId?: string | null
+  routineRunId?: string | null
+  title: string
+  content: string
+  status: 'pending' | 'approved' | 'rejected'
+  createdAt: string
+  decidedAt?: string | null
+}
+
+export interface WorkspaceNotification {
+  id: string
+  kind: string
+  title: string
+  body: string
+  href?: string | null
+  readAt?: string | null
+  createdAt: string
+}

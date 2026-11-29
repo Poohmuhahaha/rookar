@@ -1,6 +1,6 @@
 import type { AgentProfile, ChatPlan, ChatPlanMode } from '../../src/types'
 import { db } from '../db'
-import { env } from '../env'
+import { getAiRuntimeConfig } from './aiModels'
 
 type PlannerRow = {
   data_json: string
@@ -47,7 +47,8 @@ function extractJson(text: string): Record<string, unknown> | null {
 }
 
 async function askPlanner(question: string, agents: AgentProfile[], language: 'th' | 'en'): Promise<ChatPlan | null> {
-  if (!env.openaiApiKey || env.aiProvider === 'mock') return null
+  const config = await getAiRuntimeConfig()
+  if (!config.apiKey || config.provider === 'mock') return null
   const agentLines = agents.map((agent) => `- id: ${agent.id} | ${agent.name} | ${agent.role} | ${agent.category}`)
   const prompt = [
     'You route a request inside a group chat of business AI agents.',
@@ -68,15 +69,15 @@ async function askPlanner(question: string, agents: AgentProfile[], language: 't
   const controller = new AbortController()
   const timeout = setTimeout(() => controller.abort(), 15000)
   try {
-    const response = await fetch(`${env.openaiBaseUrl.replace(/\/$/, '')}/chat/completions`, {
+    const response = await fetch(`${config.baseUrl.replace(/\/$/, '')}/chat/completions`, {
       method: 'POST',
       headers: {
-        Authorization: `Bearer ${env.openaiApiKey}`,
+        Authorization: `Bearer ${config.apiKey}`,
         'Content-Type': 'application/json',
-        'User-Agent': env.openaiUserAgent,
+        'User-Agent': config.userAgent,
       },
       body: JSON.stringify({
-        model: env.openaiModel,
+        model: config.model,
         messages: [
           { role: 'system', content: 'You are a strict JSON router for multi-agent chats.' },
           { role: 'user', content: prompt },

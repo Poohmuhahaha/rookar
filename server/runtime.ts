@@ -10,6 +10,7 @@ export type RuntimeConfig = {
   openaiModel: string
   openaiBaseUrl: string
   openaiUserAgent: string
+  adminEmails: string
   resendApiKey: string
   mailFrom: string
   resetTokenTtlMs: number
