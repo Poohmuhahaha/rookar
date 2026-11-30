@@ -28,6 +28,7 @@ import {
   type AutomationsOverview,
 } from '@/lib/automations'
 import { useToast } from '@/lib/toast'
+import { markdownToPlainText } from '@/lib/markdown'
 import type { AgentProfile, Routine, RoutineRun, WorkspaceNotification } from '@/types'
 
 type Tab = 'routines' | 'inbox'
@@ -361,10 +362,10 @@ onMounted(load)
       </span>
       <span class="min-w-0 flex-1">
         <span class="flex items-center gap-2">
-          <span class="truncate text-[12.5px] font-semibold text-ink">{{ notification.title }}</span>
+          <span class="truncate text-[12.5px] font-semibold text-ink">{{ markdownToPlainText(notification.title) }}</span>
           <span v-if="!notification.readAt" class="h-1.5 w-1.5 shrink-0 rounded-full bg-black" />
         </span>
-        <span class="mt-1 block line-clamp-2 text-[11.5px] leading-relaxed text-muted">{{ notification.body }}</span>
+        <span class="mt-1 block line-clamp-2 text-[11.5px] leading-relaxed text-muted">{{ markdownToPlainText(notification.body) }}</span>
         <span class="mt-1 block text-[10px] text-faint">{{ formatDate(notification.createdAt) }}</span>
       </span>
     </button>
