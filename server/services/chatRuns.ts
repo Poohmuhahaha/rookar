@@ -293,8 +293,15 @@ export async function executeChatRun(runId: string): Promise<void> {
     })
   } catch (error) {
     const message = error instanceof Error ? error.message : 'AI ตอบไม่สำเร็จ'
-    for (const item of messages) item.streaming = false
     const cancelled = controller.signal.aborted || error instanceof Error && error.name === 'AbortError'
+    for (const item of messages) {
+      item.streaming = false
+      if (!cancelled && !item.content.trim()) {
+        item.error = true
+        item.errorMessage = message
+        item.content = `ขออภัยครับ ระบบไม่สามารถสร้างคำตอบได้ในขณะนี้\n${message}`
+      }
+    }
     await updateRun(runId, cancelled ? 'cancelled' : 'failed', messages, cancelled ? null : message, true)
     await appendMessagesToConversation(row.user_id, row.conversation_id, messages).catch(() => undefined)
   } finally {
