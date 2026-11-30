@@ -50,7 +50,8 @@ import { getIndustryProfile } from '@/lib/industries'
 import { industryFocus } from '@/lib/industryFocus'
 import { locale } from '@/lib/i18n'
 import { createConversation, getConversations, getSession, listSources, planChatReply, saveConversations } from '@/lib/mockApi'
-import { isConversationStreaming, startConversationRun, stopConversationStream } from '@/lib/chatRuntime'
+import { detachAllConversationRuns, isConversationStreaming, resumeConversationRun, startConversationRun, stopConversationStream } from '@/lib/chatRuntime'
+import { listActiveChatRuns } from '@/lib/chatRuns'
 import { formatNumber, timeAgo } from '@/lib/format'
 import { markdownToPlainText } from '@/lib/markdown'
 import { useToast } from '@/lib/toast'
@@ -118,6 +119,7 @@ onMounted(() => {
 
 onUnmounted(() => {
   window.removeEventListener('resize', updateHistoryPanelWidth)
+  detachAllConversationRuns()
 })
 const initialized = ref(false)
 const messageList = ref<HTMLElement | null>(null)
@@ -416,6 +418,26 @@ const quickPrompts = computed(() => {
   return profile.sample.quickPrompts
 })
 
+async function resumeActiveRuns() {
+  const runs = await listActiveChatRuns().catch(() => [])
+  for (const run of runs) {
+    const conversation = history.value.find((item) => item.id === run.conversationId)
+    if (!conversation) continue
+    resumeConversationRun({
+      history: history.value,
+      conversation,
+      runId: run.id,
+      onUpdate: () => {
+        if (activeId.value === conversation.id) queueScroll()
+      },
+      onDone: () => {
+        void queryClient.invalidateQueries({ queryKey: ['conversations'] })
+        if (activeId.value === conversation.id) scrollToBottomSoon()
+      },
+    })
+  }
+}
+
 watch(
   conversationData,
   (data) => {
@@ -428,6 +450,7 @@ watch(
         citations: message.citations?.map((citation) => ({ ...citation })),
       })),
     }))
+    void resumeActiveRuns()
 
     const pendingPrompt = routeSearch.value.prompt
     const pendingChat = routeSearch.value.chat

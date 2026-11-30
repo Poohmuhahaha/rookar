@@ -38,6 +38,8 @@ type ActiveRun = {
   controller: AbortController
   stopRequested: boolean
   runId?: string
+  server?: boolean
+  detached?: boolean
 }
 
 const activeRuns = reactive(new Map<string, ActiveRun>())
@@ -53,6 +55,15 @@ export function stopConversationStream(conversationId?: string | null): void {
   run.stopRequested = true
   run.controller.abort()
   if (run.runId) void cancelChatRun(run.runId).catch(() => undefined)
+}
+
+export function detachAllConversationRuns(): void {
+  for (const [conversationId, run] of activeRuns) {
+    run.stopRequested = true
+    run.detached = true
+    if (!run.server) run.controller.abort()
+    activeRuns.delete(conversationId)
+  }
 }
 
 function messageHistory(conversation: Conversation, excludeId?: string) {
@@ -169,7 +180,7 @@ function startLegacyConversationRun(options: StartRunOptions): boolean {
       }
       updateConversationPreview(conversation)
       saveConversations(history)
-      activeRuns.delete(conversation.id)
+      if (activeRuns.get(conversation.id) === run) activeRuns.delete(conversation.id)
       options.onDone?.()
     }
   })()
@@ -203,6 +214,7 @@ export function startConversationRun(options: StartRunOptions): boolean {
   const run: ActiveRun = {
     controller: new AbortController(),
     stopRequested: false,
+    server: true,
   }
   activeRuns.set(conversation.id, run)
 
@@ -244,7 +256,7 @@ export function startConversationRun(options: StartRunOptions): boolean {
         conversationId: conversation.id,
       })
       run.runId = serverRun.id
-      if (run.stopRequested) await cancelChatRun(serverRun.id).catch(() => undefined)
+      if (run.stopRequested && !run.detached) await cancelChatRun(serverRun.id).catch(() => undefined)
       while (!run.stopRequested) {
         const state = await getChatRun(serverRun.id)
         applyServerMessages(assistants, state.messages)
@@ -273,11 +285,73 @@ export function startConversationRun(options: StartRunOptions): boolean {
       for (const assistant of assistants) assistant.streaming = false
       updateConversationPreview(conversation)
       await saveConversations(history)
-      activeRuns.delete(conversation.id)
+      if (activeRuns.get(conversation.id) === run) activeRuns.delete(conversation.id)
       options.onDone?.()
     }
   })()
 
+  return true
+}
+
+
+function applyConversationMessages(conversation: Conversation, remoteMessages: ChatMessage[]) {
+  const byId = new Map(remoteMessages.map((message) => [message.id, message]))
+  for (const [id, remote] of byId) {
+    const local = conversation.messages.find((message) => message.id === id)
+    if (local) {
+      local.content = remote.content
+      local.citations = remote.citations ?? []
+      local.toolEvents = remote.toolEvents ?? []
+      local.streaming = remote.streaming
+      local.error = remote.error
+      local.errorMessage = remote.errorMessage
+    } else {
+      conversation.messages.push(reactive(remote))
+    }
+  }
+}
+
+export function resumeConversationRun(options: {
+  history: Conversation[]
+  conversation: Conversation
+  runId: string
+  onUpdate?: () => void
+  onDone?: () => void
+}): boolean {
+  const { conversation, history, runId } = options
+  if (activeRuns.has(conversation.id)) return false
+  const run: ActiveRun = {
+    controller: new AbortController(),
+    stopRequested: false,
+    runId,
+    server: true,
+  }
+  activeRuns.set(conversation.id, run)
+
+  void (async () => {
+    try {
+      while (!run.stopRequested) {
+        const state = await getChatRun(runId)
+        applyConversationMessages(conversation, state.messages)
+        options.onUpdate?.()
+        if (state.status === 'completed' || state.status === 'failed' || state.status === 'cancelled') break
+        await wait(900)
+      }
+    } catch (error) {
+      pushToast('ไม่สามารถติดตามงาน background', {
+        description: error instanceof Error ? error.message : undefined,
+        tone: 'error',
+      })
+    } finally {
+      for (const message of conversation.messages) {
+        if (message.streaming && message.role === 'assistant') message.streaming = false
+      }
+      updateConversationPreview(conversation)
+      await saveConversations(history)
+      if (activeRuns.get(conversation.id) === run) activeRuns.delete(conversation.id)
+      options.onDone?.()
+    }
+  })()
   return true
 }
 
