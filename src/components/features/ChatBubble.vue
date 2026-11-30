@@ -243,7 +243,7 @@ function toggleFeedback(value: 'up' | 'down') {
         </template>
 
         <template v-else-if="hasContent">
-          <MarkdownText :content="message.content" />
+          <div data-i18n-skip><MarkdownText :content="message.content" /></div>
           <span
             v-if="message.streaming"
             class="ml-0.5 inline-block h-3.5 w-1 animate-pulse rounded-[1px] bg-brand-500 align-[-1px]"

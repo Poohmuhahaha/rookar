@@ -1556,14 +1556,14 @@ async function copyMessage(text: string) {
           </span>
           <span class="min-w-0 flex-1">
             <span class="flex items-center gap-2">
-              <span class="truncate text-[13px] font-semibold text-ink">{{ conversation.title }}</span>
+              <span class="truncate text-[13px] font-semibold text-ink"><span data-i18n-skip>{{ conversation.title }}</span></span>
               <span class="shrink-0 rounded-full bg-neutral-100 px-2 py-0.5 text-[10px] font-semibold text-muted">
                 {{ participantsForConversation(conversation).length > 1 ? `ทีม ${participantsForConversation(conversation).length}` : participantsForConversation(conversation)[0]?.categoryLabel ?? 'Agent' }}
               </span>
             </span>
-            <span class="mt-0.5 block truncate text-[11.5px] text-muted">{{ markdownToPlainText(conversation.preview) || 'ยังไม่มีข้อความ' }}</span>
+            <span class="mt-0.5 block truncate text-[11.5px] text-muted"><span data-i18n-skip>{{ markdownToPlainText(conversation.preview) || 'ยังไม่มีข้อความ' }}</span></span>
           </span>
-          <span class="shrink-0 text-[10.5px] text-muted">{{ timeAgo(conversation.updatedAt) }}</span>
+          <span class="shrink-0 text-[10.5px] text-muted">{{ timeAgo(conversation.updatedAt, locale) }}</span>
         </button>
       </div>
     </div>

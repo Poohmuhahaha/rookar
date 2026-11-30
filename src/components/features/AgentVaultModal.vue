@@ -1027,7 +1027,7 @@ function handleCreateAgent() {
                 <div class="flex items-start justify-between gap-2">
                   <div class="min-w-0">
                     <div class="flex items-center gap-2">
-                      <AgentAvatar :name="agent.name" :color="agent.color" :config="agent.avatarConfig" size="sm" />
+                      <AgentAvatar :name="agent.name" :color="agent.color" :config="agent.avatarConfig" size="md" />
                       <div class="min-w-0">
                         <h4 class="text-xs font-bold text-ink truncate">{{ agent.name }}</h4>
                         <p class="text-[11px] text-muted truncate mt-0.5">{{ agent.role }}</p>
@@ -1039,17 +1039,18 @@ function handleCreateAgent() {
                   <button
                     type="button"
                     :class="[
-                      'relative inline-flex h-5 w-9 shrink-0 cursor-pointer rounded-full transition-colors duration-200 ease-in-out',
+                      'relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full transition-colors duration-200 ease-in-out',
                       agent.enabled ? 'bg-black' : 'bg-neutral-200',
                     ]"
                     :aria-checked="agent.enabled"
+                    :aria-label="agent.enabled ? `ปิด ${agent.name}` : `เปิด ${agent.name}`"
                     role="switch"
                     @click="toggleAgentEnabled(agent.id)"
                   >
                     <span
                       :class="[
-                        'pointer-events-none inline-block h-4 w-4 transform rounded-full bg-white shadow-xs transition duration-200 ease-in-out mt-0.5',
-                        agent.enabled ? 'translate-x-4 ml-0.5' : 'translate-x-0.5',
+                        'pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow-xs transition duration-200 ease-in-out mt-0.5',
+                        agent.enabled ? 'translate-x-[22px]' : 'translate-x-0.5',
                       ]"
                     />
                   </button>
@@ -1198,7 +1199,7 @@ function handleCreateAgent() {
                 <div class="flex items-start justify-between gap-2">
                   <div class="min-w-0">
                     <div class="flex items-center gap-2">
-                      <AgentAvatar :name="agent.name" :color="agent.color" :config="agent.avatarConfig" size="sm" />
+                      <AgentAvatar :name="agent.name" :color="agent.color" :config="agent.avatarConfig" size="md" />
                       <div class="min-w-0">
                         <h4 class="text-xs font-bold text-ink truncate">{{ agent.name }}</h4>
                         <p class="text-[11px] text-muted truncate mt-0.5">{{ agent.role }}</p>

@@ -886,6 +886,30 @@ const PAIRS: Pair[] = [
   [' คอลัมน์', ' columns'],
   ['ตัวอย่างข้อมูลที่นำเข้า', 'Imported data preview'],
   ['พบ ', 'Found '],
+  ['งานอัตโนมัติ', 'Automations'],
+  ['เลือก Agent ก่อนเริ่มแชท', 'Choose an Agent before starting'],
+  [
+    'ทุกห้องแชทต้องมี Agent ประจำ 1 ตัว เลือกคนที่คุณอยากคุยด้วยก่อน แล้วค่อยเริ่มพิมพ์',
+    'Every chat needs one Agent. Choose who you want to talk to, then start typing.',
+  ],
+  ['เปิดตัวเลือกแบบเต็ม', 'Open full picker'],
+  ['จัดการ Agent', 'Manage Agents'],
+  ['ค้นหาบทสนทนา...', 'Search conversations...'],
+  ['ค้นหาบทสนทนา', 'Search conversations'],
+  ['กำลังทำงาน...', 'Working...'],
+  ['ผู้เชี่ยวชาญการเงินและควบคุมต้นทุน', 'Finance and cost control specialist'],
+  ['นักวิจัยตลาดและดัชนีมหภาค', 'Market researcher and macro indicators specialist'],
+  ['ผู้ออกแบบกลยุทธ์ราคาและเมนู', 'Pricing and menu strategy specialist'],
+  ['โค้ชขวานผ่าซาก เตือนสติก่อนเจ๊ง (Grok Style)', 'Brutally honest coach (Grok style)'],
+  ['ผู้เชี่ยวชาญจัดการคาเฟ่ & เบเกอรี่', 'Cafe and bakery operations specialist'],
+  ['ผู้เชี่ยวชาญดึงลูกค้าเข้าร้านผ่านโซเชียล', 'Social traffic specialist'],
+  ['ที่ปรึกษากฎหมายแรงงานและภาษีร้านค้า', 'Retail tax and legal advisor'],
+  ['การเงิน & ต้นทุน', 'Finance & Cost'],
+  ['ตลาด & เศรษฐกิจ', 'Market & Economy'],
+  ['กลยุทธ์ราคา', 'Pricing Strategy'],
+  ['บริหารจัดการ & ความเสี่ยง', 'Operations & Risk'],
+  ['ร้านอาหาร & คาเฟ่', 'Food & Beverage'],
+  ['การตลาด & โซเชียล', 'Marketing & Social'],
 
 ]
 
@@ -917,7 +941,7 @@ function translateValue(value: string) {
 
 function handleText(node: Text) {
   const parent = node.parentElement
-  if (!parent || SKIP_TAGS.has(parent.tagName)) return
+  if (!parent || SKIP_TAGS.has(parent.tagName) || parent.closest('[data-i18n-skip]')) return
   const current = node.nodeValue ?? ''
   const stored = textOriginals.get(node)
 
@@ -944,6 +968,7 @@ function handleText(node: Text) {
 }
 
 function handleElement(element: Element) {
+  if (element.closest('[data-i18n-skip]')) return
   let stored = attrOriginals.get(element)
   for (const attr of ATTRS) {
     const current = element.getAttribute(attr)

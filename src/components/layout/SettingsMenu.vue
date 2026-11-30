@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { reactive, ref } from 'vue'
+import { computed, reactive, ref } from 'vue'
 import { useRouter } from '@tanstack/vue-router'
 import {
   Activity,
@@ -30,7 +30,7 @@ import AppButton from '@/components/ui/AppButton.vue'
 import AppModal from '@/components/ui/AppModal.vue'
 import { getSession, logout } from '@/lib/mockApi'
 import { profileAvatar, uploadProfileAvatar } from '@/lib/profile'
-import { locale } from '@/lib/i18n'
+import { locale, setLocale } from '@/lib/i18n'
 import { useToast } from '@/lib/toast'
 
 const props = withDefaults(defineProps<{ variant?: 'default' | 'assistant' }>(), {
@@ -97,11 +97,11 @@ function toggleTheme() {
 }
 
 // 2. Language toggle
-const currentLang = ref<'ไทย' | 'English'>('ไทย')
+const currentLang = computed(() => locale.value === 'th' ? 'ไทย' : 'English')
 function toggleLang() {
   open.value = false
-  currentLang.value = currentLang.value === 'ไทย' ? 'English' : 'ไทย'
-  toast.success('เปลี่ยนภาษาสำเร็จ', `Switched language to ${currentLang.value}`)
+  setLocale(locale.value === 'th' ? 'en' : 'th')
+  toast.success('เปลี่ยนภาษาสำเร็จ', locale.value === 'en' ? 'Switched language to English' : 'เปลี่ยนภาษาเป็นภาษาไทยแล้ว')
 }
 
 // 3. Notifications state

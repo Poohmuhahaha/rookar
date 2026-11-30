@@ -1,5 +1,5 @@
 import { format, formatDistanceToNowStrict, parseISO } from 'date-fns'
-import { th } from 'date-fns/locale'
+import { enUS, th } from 'date-fns/locale'
 
 const numberFormatter = new Intl.NumberFormat('th-TH')
 const compactFormatter = new Intl.NumberFormat('th-TH', {
@@ -61,14 +61,23 @@ export function formatTime(value: string | Date): string {
   return format(date, 'HH:mm')
 }
 
-export function timeAgo(value: string | Date): string {
+export function timeAgo(value: string | Date, lang: 'th' | 'en' = 'th'): string {
   const date = typeof value === 'string' ? parseISO(value) : value
-  return formatDistanceToNowStrict(date, { addSuffix: true, locale: th })
+  return formatDistanceToNowStrict(date, { addSuffix: true, locale: lang === 'en' ? enUS : th })
 }
 
-export function shortTimeAgo(value: string | Date): string {
+export function shortTimeAgo(value: string | Date, lang: 'th' | 'en' = 'th'): string {
   const date = typeof value === 'string' ? parseISO(value) : value
   const minutes = Math.max(0, Math.floor((Date.now() - date.getTime()) / 60_000))
+  if (lang === 'en') {
+    if (minutes < 1) return 'Just now'
+    if (minutes < 60) return `${minutes}m`
+    const hours = Math.floor(minutes / 60)
+    if (hours < 24) return `${hours}h`
+    const days = Math.floor(hours / 24)
+    if (days < 7) return `${days}d`
+    return format(date, 'd MMM', { locale: enUS })
+  }
   if (minutes < 1) return 'เมื่อสักครู่'
   if (minutes < 60) return `${minutes} นาที`
   const hours = Math.floor(minutes / 60)

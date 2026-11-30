@@ -447,7 +447,7 @@ onMounted(load)
         <span v-if="resultRun">· {{ resultRun.inputTokens + resultRun.outputTokens }} tokens</span>
       </div>
       <div v-if="resultLoading" class="skeleton h-32 rounded-xl" />
-      <div v-else class="max-h-[55vh] overflow-y-auto rounded-xl bg-white/70 p-4 text-[12.5px] leading-relaxed text-ink-soft">
+      <div v-else data-i18n-skip class="max-h-[55vh] overflow-y-auto rounded-xl bg-white/70 p-4 text-[12.5px] leading-relaxed text-ink-soft">
         <MarkdownText :content="resultOutput" />
       </div>
       <p v-if="!resultRun" class="text-[10.5px] leading-relaxed text-muted">

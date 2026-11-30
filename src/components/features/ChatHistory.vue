@@ -8,6 +8,7 @@ import { isConversationStreaming } from '@/lib/chatRuntime'
 import { cn } from '@/lib/cn'
 import { shortTimeAgo } from '@/lib/format'
 import { markdownToPlainText } from '@/lib/markdown'
+import { locale } from '@/lib/i18n'
 import type { Conversation } from '@/types'
 
 const props = withDefaults(
@@ -137,14 +138,14 @@ function plainPreview(conversation: Conversation) {
                   'block truncate pr-1 text-[12.5px] font-semibold',
                   activeId === conversation.id ? 'text-white' : 'text-ink',
                 ]"
-              >{{ plainTitle(conversation) }}</span>
+              ><span data-i18n-skip>{{ plainTitle(conversation) }}</span></span>
               <span
                 :class="[
                   'mt-0.5 block truncate text-[11px] font-normal',
                   activeId === conversation.id ? 'text-white/65' : 'text-muted',
                 ]"
               >
-                {{ plainPreview(conversation) }}
+                <span data-i18n-skip>{{ plainPreview(conversation) }}</span>
               </span>
 
               <!-- Visual Thumbnail Preview Card -->
@@ -169,7 +170,7 @@ function plainPreview(conversation: Conversation) {
                   กำลังทำงาน...
                 </span>
                 <span v-else :class="['text-[11px] font-medium', activeId === conversation.id ? 'text-white/55' : 'text-muted']">
-                  {{ shortTimeAgo(conversation.updatedAt) }}
+                  {{ shortTimeAgo(conversation.updatedAt, locale) }}
                 </span>
               </span>
             </span>
