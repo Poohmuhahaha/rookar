@@ -7,6 +7,7 @@ import { participantsForConversation } from '@/lib/conversationAgents'
 import { isConversationStreaming } from '@/lib/chatRuntime'
 import { cn } from '@/lib/cn'
 import { shortTimeAgo } from '@/lib/format'
+import { markdownToPlainText } from '@/lib/markdown'
 import type { Conversation } from '@/types'
 
 const props = withDefaults(
@@ -33,8 +34,8 @@ const filtered = computed(() => {
   if (!query) return props.conversations
   return props.conversations.filter(
     (conversation) =>
-      conversation.title.toLowerCase().includes(query) ||
-      conversation.preview.toLowerCase().includes(query),
+      markdownToPlainText(conversation.title).toLowerCase().includes(query) ||
+      markdownToPlainText(conversation.preview).toLowerCase().includes(query),
   )
 })
 
@@ -44,6 +45,14 @@ const emptyMessage = computed(() =>
 
 function agentsFor(conversation: Conversation) {
   return participantsForConversation(conversation)
+}
+
+function plainTitle(conversation: Conversation) {
+  return markdownToPlainText(conversation.title) || 'แชทใหม่'
+}
+
+function plainPreview(conversation: Conversation) {
+  return markdownToPlainText(conversation.preview) || 'ยังไม่มีข้อความ'
 }
 </script>
 
@@ -128,14 +137,14 @@ function agentsFor(conversation: Conversation) {
                   'block truncate pr-1 text-[12.5px] font-semibold',
                   activeId === conversation.id ? 'text-white' : 'text-ink',
                 ]"
-              >{{ conversation.title }}</span>
+              >{{ plainTitle(conversation) }}</span>
               <span
                 :class="[
                   'mt-0.5 block truncate text-[11px] font-normal',
                   activeId === conversation.id ? 'text-white/65' : 'text-muted',
                 ]"
               >
-                {{ conversation.preview || 'ยังไม่มีข้อความ' }}
+                {{ plainPreview(conversation) }}
               </span>
 
               <!-- Visual Thumbnail Preview Card -->

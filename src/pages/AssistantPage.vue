@@ -51,6 +51,7 @@ import { locale } from '@/lib/i18n'
 import { createConversation, getConversations, getSession, listSources, planChatReply, saveConversations } from '@/lib/mockApi'
 import { isConversationStreaming, startConversationRun, stopConversationStream } from '@/lib/chatRuntime'
 import { formatNumber, timeAgo } from '@/lib/format'
+import { markdownToPlainText } from '@/lib/markdown'
 import { useToast } from '@/lib/toast'
 import { deleteMedia, uploadImage, type MediaDto } from '@/lib/media'
 import type { AgentProfile, ChatHandoff, ChatMessage, Conversation, SpecialistType } from '@/types'
@@ -629,7 +630,7 @@ function syncConversation(conversationId: string) {
     .reverse()
     .find((message) => message.role === 'assistant' && message.content.trim())
   if (lastAnswer) {
-    conversation.preview = lastAnswer.content.replace(/\s+/g, ' ').slice(0, 120)
+    conversation.preview = markdownToPlainText(lastAnswer.content).slice(0, 120)
   }
   conversation.updatedAt = new Date().toISOString()
   saveConversations(history.value)
@@ -1560,7 +1561,7 @@ async function copyMessage(text: string) {
                 {{ participantsForConversation(conversation).length > 1 ? `ทีม ${participantsForConversation(conversation).length}` : participantsForConversation(conversation)[0]?.categoryLabel ?? 'Agent' }}
               </span>
             </span>
-            <span class="mt-0.5 block truncate text-[11.5px] text-muted">{{ conversation.preview || 'ยังไม่มีข้อความ' }}</span>
+            <span class="mt-0.5 block truncate text-[11.5px] text-muted">{{ markdownToPlainText(conversation.preview) || 'ยังไม่มีข้อความ' }}</span>
           </span>
           <span class="shrink-0 text-[10.5px] text-muted">{{ timeAgo(conversation.updatedAt) }}</span>
         </button>

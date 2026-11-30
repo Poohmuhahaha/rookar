@@ -3,6 +3,7 @@ import { createMessage, saveConversations, streamAiReply } from './mockApi'
 import { industryFocus } from './industryFocus'
 import { locale } from './i18n'
 import { pushToast } from './toast'
+import { markdownToPlainText } from './markdown'
 import type {
   AgentProfile,
   ChatHandoff,
@@ -62,7 +63,7 @@ function updateConversationPreview(conversation: Conversation) {
   const lastAnswer = [...conversation.messages]
     .reverse()
     .find((message) => message.role === 'assistant' && message.content.trim())
-  if (lastAnswer) conversation.preview = lastAnswer.content.replace(/\s+/g, ' ').slice(0, 120)
+  if (lastAnswer) conversation.preview = markdownToPlainText(lastAnswer.content).slice(0, 120)
   conversation.updatedAt = new Date().toISOString()
 }
 
