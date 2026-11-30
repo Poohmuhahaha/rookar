@@ -173,10 +173,14 @@ const assistantRoute = createRoute({
   path: '/assistant',
   validateSearch: (
     search: Record<string, unknown>,
-  ): { prompt?: string; chat?: string; context?: string; history?: string } => ({
+  ): { prompt?: string; chat?: string; context?: string; history?: string; agent?: string } => ({
     prompt:
       typeof search.prompt === 'string' && search.prompt.trim()
-        ? search.prompt.trim().slice(0, 500)
+        ? search.prompt.trim().slice(0, 4000)
+        : undefined,
+    agent:
+      typeof search.agent === 'string' && /^[A-Za-z0-9_-]{1,100}$/.test(search.agent)
+        ? search.agent
         : undefined,
     chat:
       typeof search.chat === 'string' && search.chat.trim()

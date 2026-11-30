@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
+import { useRouter } from '@tanstack/vue-router'
 import {
   CalendarClock,
   Inbox,
@@ -31,6 +32,7 @@ import type { AgentProfile, Routine, RoutineRun, WorkspaceNotification } from '@
 type Tab = 'routines' | 'inbox'
 
 const toast = useToast()
+const router = useRouter()
 const tab = ref<Tab>('routines')
 const loading = ref(true)
 const saving = ref(false)
@@ -204,6 +206,28 @@ async function openNotification(notification: WorkspaceNotification) {
 async function readAll() {
   await markAllNotificationsRead()
   await load()
+}
+
+function continueInChat() {
+  const output = resultOutput.value.trim()
+  if (!output) return
+  const routine = overview.value?.routines.find((item) => item.id === resultRun.value?.routineId)
+  const prompt = [
+    `ต่อจากผลลัพธ์ Routine "${selectedNotification.value?.title ?? 'งานอัตโนมัติ'}"`,
+    '',
+    output.slice(0, 3000),
+    '',
+    'ช่วยวิเคราะห์ผลลัพธ์นี้ต่อและแนะนำขั้นตอนถัดไป',
+  ].join('\n')
+  resultOpen.value = false
+  void router.navigate({
+    to: '/app/assistant',
+    search: {
+      chat: 'new',
+      prompt,
+      agent: routine?.agentId ?? undefined,
+    },
+  })
 }
 
 onMounted(load)
@@ -429,6 +453,7 @@ onMounted(load)
     </div>
     <template #footer>
       <AppButton variant="secondary" @click="resultOpen = false">ปิด</AppButton>
+      <AppButton @click="continueInChat">คุยต่อใน AI</AppButton>
     </template>
   </AppModal>
 </template>

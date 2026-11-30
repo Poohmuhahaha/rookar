@@ -37,6 +37,7 @@ export type ChatContext = {
   conversationId?: string
   plan?: string | null
   signal?: AbortSignal
+  routine?: { name: string; scheduledAt?: string | null }
 }
 
 function topCost(summary: DashboardSummary) {
@@ -286,6 +287,19 @@ async function buildSystemPrompt(userId: string, context: ChatContext): Promise<
     'ถ้า check_data_readiness คืน ready=false ห้ามสร้างแผนหรือตอบคำถามหลัก ให้ตอบเพียงคำถามที่จำเป็นเพื่อขอข้อมูลที่ขาด (ใช้ questions จาก tool ไม่เกิน 5 ข้อ) พร้อมบอกว่าขาดอะไรและเพราะอะไรจึงยังวิเคราะห์ไม่ได้',
     'ห้ามใช้ค่าที่ขาดเป็น 0 หรือสมมติตัวเลขขึ้นมาแทนข้อมูลจริง และต้องแจ้งข้อจำกัดของข้อมูลอย่างตรงไปตรงมา',
   ]
+
+  if (context.routine) {
+    sections.push(
+      [
+        '=== Automation Context ===',
+        `This request is an automated routine named "${context.routine.name}".`,
+        'It has already been scheduled and triggered by ROOKAR. You are producing the result for the Inbox.',
+        'Do not say that you lack scheduling or notification features. Do not tell the user to open chat and ask manually.',
+        'Produce the requested deliverable now. If the task asks for a message or report, return the final text only.',
+        context.routine.scheduledAt ? `Scheduled for: ${context.routine.scheduledAt}` : '',
+      ].filter(Boolean).join('\n'),
+    )
+  }
 
   sections.push(
     [

@@ -366,8 +366,9 @@ function startChatWithAgent(agentId: string) {
   nextTick(() => composerEl.value?.focus())
 }
 
-function startWithPrompt(prompt: string) {
-  const agent = activeAgent.value ?? agentsList.value.find((item) => item.enabled) ?? agentsList.value[0]
+function startWithPrompt(prompt: string, preferredAgentId?: string | null) {
+  const preferred = preferredAgentId ? resolveAgentByIdOrName(preferredAgentId) : null
+  const agent = (preferred?.enabled ? preferred : null) ?? activeAgent.value ?? agentsList.value.find((item) => item.enabled) ?? agentsList.value[0]
   if (!agent) return
   startNewChat(false)
   activeAgentId.value = agent.id
@@ -429,7 +430,7 @@ watch(
     const pendingPrompt = routeSearch.value.prompt
     const pendingChat = routeSearch.value.chat
     if (pendingPrompt) {
-      startWithPrompt(pendingPrompt)
+      startWithPrompt(pendingPrompt, routeSearch.value.agent)
     } else if (pendingChat && pendingChat !== 'new') {
       const conversation = history.value.find((item) => item.id === pendingChat)
       if (conversation) selectConversation(conversation)
@@ -447,7 +448,7 @@ watch(
   () => routeSearch.value.prompt,
   (prompt, previous) => {
     if (!initialized.value || !prompt || prompt === previous) return
-    startWithPrompt(prompt)
+    startWithPrompt(prompt, routeSearch.value.agent)
   },
 )
 
