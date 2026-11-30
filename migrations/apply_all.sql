@@ -353,6 +353,24 @@ CREATE TABLE IF NOT EXISTS notifications (
 CREATE INDEX IF NOT EXISTS idx_notifications_user ON notifications(user_id, read_at, created_at DESC);
 
 -- ============================================================
+-- migrations/0017_chat_runs.sql
+-- ============================================================
+CREATE TABLE IF NOT EXISTS chat_runs (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  conversation_id TEXT NOT NULL,
+  status TEXT NOT NULL,
+  payload_json TEXT NOT NULL,
+  messages_json TEXT NOT NULL DEFAULT '[]',
+  error TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  finished_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_chat_runs_user_status ON chat_runs(user_id, status, updated_at DESC);
+CREATE INDEX IF NOT EXISTS idx_chat_runs_conversation ON chat_runs(conversation_id, created_at DESC);
+
+-- ============================================================
 -- Record applied migrations so future wrangler migrations stay in sync
 -- ============================================================
 CREATE TABLE IF NOT EXISTS d1_migrations (
@@ -376,4 +394,5 @@ INSERT OR IGNORE INTO d1_migrations (name) VALUES
   ('0013_agent_memories.sql'),
   ('0014_agent_files.sql'),
   ('0015_ai_models.sql'),
-  ('0016_automations.sql');
+  ('0016_automations.sql'),
+  ('0017_chat_runs.sql');

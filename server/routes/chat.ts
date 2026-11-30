@@ -2,6 +2,7 @@ import { Hono } from 'hono'
 import { streamAnswer, type ChatContext } from '../services/ai'
 import { checkAiQuota, recordAiUsage } from '../services/aiUsage'
 import { planChatResponse } from '../services/chatPlanner'
+import { cancelChatRun, ChatRunError, createChatRun, executeChatRun, getChatRun, listActiveChatRuns, type ChatRunAgent, type ChatRunPayload } from '../services/chatRuns'
 import { linkMessageMedia, loadChatImages, MediaError, type ChatImage } from '../services/media'
 import { profileForUser } from '../services/sources'
 import { clientIp, enforceRateLimit } from '../security'
@@ -49,6 +50,153 @@ chatRoutes.post('/plan', async (c) => {
     body?.language === 'en' ? 'en' : 'th',
   )
   return c.json({ plan })
+})
+
+type DurableObjectNamespaceLike = {
+  idFromName(name: string): unknown
+  get(id: unknown): { fetch(input: string, init?: RequestInit): Promise<Response> }
+}
+
+type ChatRunBody = ChatBody & {
+  agents?: { id?: string; name?: string; color?: string; specialist?: string }[]
+  assistantMessageIds?: string[]
+  userContent?: string
+}
+
+function dispatchChatRun(env: unknown, runId: string) {
+  const bindings = env as { CHAT_RUNS?: DurableObjectNamespaceLike } | undefined
+  if (bindings?.CHAT_RUNS) {
+    const stub = bindings.CHAT_RUNS.get(bindings.CHAT_RUNS.idFromName(runId))
+    void stub.fetch('https://chat-run/start', {
+      method: 'POST',
+      body: JSON.stringify({ runId }),
+    }).catch((error) => {
+      console.error('[chat-runs] durable object dispatch failed', error)
+      void executeChatRun(runId)
+    })
+    return
+  }
+  void executeChatRun(runId)
+}
+
+chatRoutes.post('/runs', async (c) => {
+  const user = c.get('user')
+  const perMinute = await enforceRateLimit(c, `chat:min:${user.id}`, 5, 60 * 1000)
+  if (perMinute) return perMinute
+  const body = await c.req.json().catch(() => null) as ChatRunBody | null
+  const question = body?.question?.trim() ?? ''
+  if (!question) return c.json({ error: 'กรุณาพิมพ์คำถาม' }, 400)
+  if (question.length > 4000) return c.json({ error: 'คำถามยาวเกินไป (สูงสุด 4,000 ตัวอักษร)' }, 413)
+  const conversationId = typeof body?.conversationId === 'string' ? body.conversationId.trim() : ''
+  if (!/^[A-Za-z0-9_-]{1,100}$/.test(conversationId)) return c.json({ error: 'Conversation ID ไม่ถูกต้อง' }, 400)
+  const rawMessageId = typeof body?.messageId === 'string' ? body.messageId.trim() : ''
+  const messageId = /^[A-Za-z0-9_-]{1,100}$/.test(rawMessageId) ? rawMessageId : ''
+  const rawMediaIds = Array.isArray(body?.mediaIds)
+    ? body.mediaIds.filter((id): id is string => typeof id === 'string' && id.length > 0 && id.length <= 100)
+    : []
+  const mediaIds = [...new Set(rawMediaIds)].slice(0, 4)
+  if (rawMediaIds.length > 4) return c.json({ error: 'แนบรูปได้สูงสุด 4 รูปต่อข้อความ' }, 400)
+  if (mediaIds.length > 0 && !messageId) return c.json({ error: 'ไม่พบรหัสข้อความสำหรับรูปแนบ' }, 400)
+  const agents: ChatRunAgent[] = Array.isArray(body?.agents)
+    ? body.agents
+      .filter((agent): agent is { id: string; name: string; color: string; specialist?: string } =>
+        typeof agent?.id === 'string' && /^[A-Za-z0-9_-]{1,100}$/.test(agent.id) &&
+        typeof agent?.name === 'string' && !!agent.name.trim() &&
+        typeof agent?.color === 'string')
+      .slice(0, 8)
+      .map((agent) => ({
+        id: agent.id,
+        name: agent.name.trim().slice(0, 120),
+        color: /^#[0-9a-f]{6}$/i.test(agent.color) ? agent.color : '#111827',
+        specialist: specialistRoles.includes(agent.specialist as SpecialistType)
+          ? agent.specialist as SpecialistType
+          : 'general',
+      }))
+    : []
+  if (agents.length === 0) return c.json({ error: 'ไม่พบ Agent สำหรับแชทนี้' }, 400)
+  const assistantMessageIds = Array.isArray(body?.assistantMessageIds)
+    ? body.assistantMessageIds.filter((id): id is string => typeof id === 'string' && /^[A-Za-z0-9_-]{1,100}$/.test(id)).slice(0, 8)
+    : []
+  if (assistantMessageIds.length !== agents.length) return c.json({ error: 'ข้อมูลข้อความตอบกลับไม่ถูกต้อง' }, 400)
+  const quota = await checkAiQuota(user.id, user.plan, body?.language === 'en' ? 'en' : 'th')
+  if (!quota.allowed) return c.json({ error: quota.message ?? 'โควตา AI เต็มแล้ว', code: 'AI_QUOTA_EXCEEDED', usage: quota.usage }, 429)
+  if (mediaIds.length > 0) {
+    try {
+      await linkMessageMedia(user.id, messageId, mediaIds)
+    } catch (error) {
+      if (error instanceof MediaError) return c.json({ error: error.message }, error.status as 400 | 404 | 413)
+      throw error
+    }
+  }
+  let industry = body?.industry
+  if (!industry) {
+    try {
+      industry = (await profileForUser(user.id)).id
+    } catch {
+      industry = undefined
+    }
+  }
+  const history = Array.isArray(body?.history)
+    ? body.history
+      .filter((entry) => (entry?.role === 'user' || entry?.role === 'assistant') && typeof entry.content === 'string')
+      .slice(-12)
+      .map((entry) => ({ role: entry.role as 'user' | 'assistant', content: entry.content!.slice(0, 4000) }))
+    : []
+  const rawHandoff = body?.handoff
+  const handoff = rawHandoff && typeof rawHandoff.fromAgentName === 'string' && rawHandoff.fromAgentName.trim()
+    ? {
+      fromAgentId: typeof rawHandoff.fromAgentId === 'string' && /^[A-Za-z0-9_-]{1,100}$/.test(rawHandoff.fromAgentId) ? rawHandoff.fromAgentId : undefined,
+      fromAgentName: rawHandoff.fromAgentName.trim().slice(0, 120),
+      messageCount: typeof rawHandoff.messageCount === 'number' ? Math.max(0, Math.min(200, Math.round(rawHandoff.messageCount))) : undefined,
+    }
+    : null
+  const attachment = body?.attachment && typeof body.attachment.name === 'string' && typeof body.attachment.content === 'string'
+    ? { name: body.attachment.name.slice(0, 200), content: body.attachment.content.slice(0, 20000) }
+    : null
+  const payload: ChatRunPayload = {
+    question,
+    userContent: typeof body?.userContent === 'string' ? body.userContent.slice(0, 8000) : undefined,
+    industry,
+    language: body?.language === 'en' ? 'en' : 'th',
+    specialistRole: specialistRoles.includes(body?.specialistRole as SpecialistType) ? body?.specialistRole as SpecialistType : 'general',
+    agents,
+    teamMode: body?.teamMode === true,
+    teamAgentIds: Array.isArray(body?.teamAgentIds)
+      ? [...new Set(body.teamAgentIds.filter((id): id is string => typeof id === 'string' && /^[A-Za-z0-9_-]{1,100}$/.test(id)))].slice(0, 8)
+      : [],
+    handoff,
+    history,
+    attachment,
+    mediaIds,
+    messageId,
+    conversationId,
+    assistantMessageIds,
+    plan: user.plan,
+  }
+  try {
+    const run = await createChatRun(user.id, payload)
+    dispatchChatRun(c.env, run.id)
+    return c.json({ run }, 202)
+  } catch (error) {
+    if (error instanceof ChatRunError) return c.json({ error: error.message }, error.status as 400 | 409 | 500)
+    throw error
+  }
+})
+
+chatRoutes.get('/runs/active', async (c) => {
+  return c.json({ runs: await listActiveChatRuns(c.get('user').id) })
+})
+
+chatRoutes.get('/runs/:id', async (c) => {
+  const run = await getChatRun(c.get('user').id, c.req.param('id'))
+  if (!run) return c.json({ error: 'ไม่พบงานนี้' }, 404)
+  return c.json({ run })
+})
+
+chatRoutes.post('/runs/:id/cancel', async (c) => {
+  const run = await cancelChatRun(c.get('user').id, c.req.param('id'))
+  if (!run) return c.json({ error: 'ไม่พบงานนี้' }, 404)
+  return c.json({ run })
 })
 
 chatRoutes.post('/stream', async (c) => {

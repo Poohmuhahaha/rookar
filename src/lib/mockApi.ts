@@ -170,11 +170,11 @@ export async function getConversations(): Promise<Conversation[]> {
   return data.conversations
 }
 
-export function saveConversations(conversations: Conversation[]) {
-  void apiFetch<{ ok: true }>('/conversations', {
+export function saveConversations(conversations: Conversation[]): Promise<void> {
+  return apiFetch<{ ok: true }>('/conversations', {
     method: 'PUT',
     body: JSON.stringify({ conversations }),
-  }).catch(() => undefined)
+  }).then(() => undefined).catch(() => undefined)
 }
 
 export type AiChatOptions = {

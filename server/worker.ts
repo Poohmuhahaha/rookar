@@ -4,6 +4,7 @@ import { setMediaStore } from './media'
 import { R2MediaStore, type R2BucketLike } from './media/r2'
 import { cleanupMedia } from './services/media'
 import { runDueRoutines } from './services/automations'
+import { executeChatRun } from './services/chatRuns'
 import { setRuntime, type RuntimeConfig } from './runtime'
 
 type AssetsBinding = {
@@ -25,6 +26,10 @@ export type WorkerEnv = {
   OPENAI_BASE_URL?: string
   OPENAI_USER_AGENT?: string
   ADMIN_EMAILS?: string
+  CHAT_RUNS?: {
+    idFromName(name: string): unknown
+    get(id: unknown): { fetch(input: string, init?: RequestInit): Promise<Response> }
+  }
   RESEND_API_KEY?: string
   MAIL_FROM?: string
 }
@@ -51,6 +56,28 @@ function runtimeConfig(env: WorkerEnv, requestUrl: URL): RuntimeConfig {
     trustCfConnectingIp: true,
     maxImportBytes: 4 * 1024 * 1024,
     maxImportRows: 2000,
+  }
+}
+
+export class ChatRunDurableObject {
+  private state: { waitUntil(promise: Promise<unknown>): void }
+  private env: WorkerEnv
+
+  constructor(state: { waitUntil(promise: Promise<unknown>): void }, env: WorkerEnv) {
+    this.state = state
+    this.env = env
+  }
+
+  async fetch(request: Request): Promise<Response> {
+    const url = new URL(request.url)
+    if (url.pathname !== '/start') return new Response('not found', { status: 404 })
+    const body = await request.json().catch(() => null) as { runId?: string } | null
+    if (!body?.runId) return new Response('missing runId', { status: 400 })
+    if (!this.env.DB) return new Response('missing DB', { status: 500 })
+    setRuntime(createD1SqlClient(this.env.DB), runtimeConfig(this.env, url))
+    if (this.env.MEDIA) setMediaStore(new R2MediaStore(this.env.MEDIA))
+    this.state.waitUntil(executeChatRun(body.runId))
+    return new Response('started', { status: 202 })
   }
 }
 

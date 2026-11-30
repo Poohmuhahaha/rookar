@@ -464,3 +464,16 @@ export interface WorkspaceNotification {
   readAt?: string | null
   createdAt: string
 }
+
+export type ChatRunStatus = 'queued' | 'running' | 'completed' | 'failed' | 'cancelled'
+
+export interface ChatRun {
+  id: string
+  conversationId: string
+  status: ChatRunStatus
+  messages: ChatMessage[]
+  error?: string | null
+  createdAt: string
+  updatedAt: string
+  finishedAt?: string | null
+}

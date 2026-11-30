@@ -29,3 +29,12 @@ bucket_name = "rookar-private"
 
 [triggers]
 crons = ["0 3 * * *"]
+
+[durable_objects]
+bindings = [
+  { name = "CHAT_RUNS", class_name = "ChatRunDurableObject" }
+]
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["ChatRunDurableObject"]

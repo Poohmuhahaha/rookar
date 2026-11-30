@@ -1,5 +1,6 @@
 import { reactive } from 'vue'
 import { createMessage, saveConversations, streamAiReply } from './mockApi'
+import { cancelChatRun, getChatRun, startChatRun } from './chatRuns'
 import { industryFocus } from './industryFocus'
 import { locale } from './i18n'
 import { pushToast } from './toast'
@@ -36,6 +37,7 @@ type StartRunOptions = {
 type ActiveRun = {
   controller: AbortController
   stopRequested: boolean
+  runId?: string
 }
 
 const activeRuns = reactive(new Map<string, ActiveRun>())
@@ -50,6 +52,7 @@ export function stopConversationStream(conversationId?: string | null): void {
   if (!run) return
   run.stopRequested = true
   run.controller.abort()
+  if (run.runId) void cancelChatRun(run.runId).catch(() => undefined)
 }
 
 function messageHistory(conversation: Conversation, excludeId?: string) {
@@ -77,7 +80,7 @@ function assistantFor(agent: AgentProfile, specialist: SpecialistType): ChatMess
   return message
 }
 
-export function startConversationRun(options: StartRunOptions): boolean {
+function startLegacyConversationRun(options: StartRunOptions): boolean {
   const { conversation, history, agents, question } = options
   if (activeRuns.has(conversation.id)) return false
 
@@ -173,3 +176,110 @@ export function startConversationRun(options: StartRunOptions): boolean {
 
   return true
 }
+
+
+function wait(ms: number) {
+  return new Promise((resolve) => setTimeout(resolve, ms))
+}
+
+function applyServerMessages(localMessages: ChatMessage[], remoteMessages: ChatMessage[]) {
+  const byId = new Map(remoteMessages.map((message) => [message.id, message]))
+  for (const local of localMessages) {
+    const remote = byId.get(local.id)
+    if (!remote) continue
+    local.content = remote.content
+    local.citations = remote.citations ?? []
+    local.toolEvents = remote.toolEvents ?? []
+    local.streaming = remote.streaming
+    local.error = remote.error
+    local.errorMessage = remote.errorMessage
+  }
+}
+
+export function startConversationRun(options: StartRunOptions): boolean {
+  const { conversation, history, agents, question } = options
+  if (activeRuns.has(conversation.id)) return false
+
+  const run: ActiveRun = {
+    controller: new AbortController(),
+    stopRequested: false,
+  }
+  activeRuns.set(conversation.id, run)
+
+  const userMessage = options.userMessage ?? reactive(createMessage('user', options.userContent ?? question))
+  userMessage.specialistRole = userMessage.specialistRole ?? agents[0]?.specialist ?? 'general'
+  userMessage.mediaIds = options.mediaIds ?? userMessage.mediaIds
+  if (!options.userMessage) conversation.messages.push(userMessage)
+
+  const assistants = agents.map(({ agent, specialist }) => {
+    const message = reactive(assistantFor(agent, specialist))
+    conversation.messages.push(message)
+    return message
+  })
+  options.onUpdate?.()
+
+  void (async () => {
+    try {
+      await saveConversations(history)
+      const serverRun = await startChatRun({
+        question,
+        userContent: options.userContent,
+        industry: industryFocus.value,
+        language: locale.value,
+        specialistRole: agents[0]?.specialist ?? 'general',
+        agents: agents.map(({ agent, specialist }) => ({
+          id: agent.id,
+          name: agent.name,
+          color: agent.color,
+          specialist,
+        })),
+        assistantMessageIds: assistants.map((message) => message.id),
+        teamMode: options.teamMode ?? false,
+        teamAgentIds: options.teamAgentIds ?? [],
+        handoff: options.handoff ?? null,
+        history: messageHistory(conversation).slice(-12),
+        attachment: options.attachment,
+        mediaIds: options.mediaIds ?? [],
+        messageId: userMessage.id,
+        conversationId: conversation.id,
+      })
+      run.runId = serverRun.id
+      if (run.stopRequested) await cancelChatRun(serverRun.id).catch(() => undefined)
+      while (!run.stopRequested) {
+        const state = await getChatRun(serverRun.id)
+        applyServerMessages(assistants, state.messages)
+        options.onUpdate?.()
+        if (state.status === 'completed' || state.status === 'failed' || state.status === 'cancelled') break
+        await wait(900)
+      }
+      if (run.stopRequested) {
+        for (const message of assistants) {
+          if (!message.content.trim()) message.content = 'หยุดการตอบแล้ว'
+          message.streaming = false
+        }
+      }
+    } catch (error) {
+      for (const assistant of assistants) {
+        assistant.streaming = false
+        assistant.error = true
+        assistant.errorMessage = error instanceof Error ? error.message : 'ไม่สามารถเริ่มงาน background ได้'
+        if (!assistant.content.trim()) assistant.content = 'ขออภัยครับ ระบบไม่สามารถสร้างคำตอบได้ในขณะนี้ กรุณาลองถามอีกครั้ง'
+      }
+      pushToast('AI ตอบไม่สำเร็จ', {
+        description: error instanceof Error ? error.message : 'ไม่สามารถเริ่มงาน background ได้',
+        tone: 'error',
+      })
+    } finally {
+      for (const assistant of assistants) assistant.streaming = false
+      updateConversationPreview(conversation)
+      await saveConversations(history)
+      activeRuns.delete(conversation.id)
+      options.onDone?.()
+    }
+  })()
+
+  return true
+}
+
+// Kept for fallback/reference while the server-side runtime is being adopted.
+void startLegacyConversationRun

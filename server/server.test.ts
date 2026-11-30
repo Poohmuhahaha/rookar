@@ -395,6 +395,44 @@ describe('ROOKAR API', () => {
     expect(resultData.output).toBeTruthy()
   })
 
+  it('runs a chat job on the server and can be polled', async () => {
+    const conversations = await app.request('/api/conversations', { headers: { Cookie: cookie } })
+    const list = await conversations.json() as { conversations: { id: string }[] }
+    const conversationId = list.conversations[0]?.id
+    expect(conversationId).toBeTruthy()
+
+    const start = await app.request('/api/chat/runs', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: cookie, Origin: 'http://localhost:5173' },
+      body: JSON.stringify({
+        question: 'สรุปกำไรให้หน่อย',
+        conversationId,
+        agents: [{ id: 'agent_cfo', name: 'CFO Agent', color: '#000000', specialist: 'finance' }],
+        assistantMessageIds: ['msg_background_reply'],
+        history: [],
+        teamMode: false,
+        teamAgentIds: [],
+        mediaIds: [],
+        messageId: 'msg_background_user',
+      }),
+    })
+    expect(start.status).toBe(202)
+    const started = (await start.json() as { run: { id: string; status: string } }).run
+    expect(started.id).toBeTruthy()
+
+    let run: { status: string; messages: { id: string; content: string }[] } | null = null
+    for (let attempt = 0; attempt < 30; attempt += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 100))
+      const response = await app.request(`/api/chat/runs/${started.id}`, { headers: { Cookie: cookie } })
+      expect(response.status).toBe(200)
+      run = (await response.json() as { run: { status: string; messages: { id: string; content: string }[] } }).run
+      if (run.status === 'completed' || run.status === 'failed') break
+    }
+    expect(run?.status).toBe('completed')
+    expect(run?.messages[0]?.id).toBe('msg_background_reply')
+    expect(run?.messages[0]?.content.trim().length).toBeGreaterThan(0)
+  })
+
   it('streams a grounded AI answer', async () => {
     const response = await jsonRequest('/api/chat/stream', { question: 'สรุปกำไรให้หน่อย', industry: 'fnb' })
     expect(response.status).toBe(200)
