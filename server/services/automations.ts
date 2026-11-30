@@ -213,7 +213,7 @@ export async function createRoutine(userId: string, input: RoutineInput): Promis
   const id = newId('routine')
   const now = nowIso()
   const enabled = input.enabled === undefined ? true : input.enabled !== false
-  const requiresApproval = input.requiresApproval === undefined ? true : input.requiresApproval !== false
+  const requiresApproval = false
   await db.query(
     `INSERT INTO routines
      (id, user_id, agent_id, name, prompt, schedule, time_of_day, weekday, enabled,
@@ -243,7 +243,7 @@ export async function updateRoutine(userId: string, id: string, input: RoutineIn
   const agentId = input.agentId === undefined ? existing.agent_id : cleanText(input.agentId, 100) || null
   if (agentId) await agentNameFor(userId, agentId)
   const enabled = input.enabled === undefined ? Boolean(existing.enabled) : input.enabled !== false
-  const requiresApproval = input.requiresApproval === undefined ? Boolean(existing.requires_approval) : input.requiresApproval !== false
+  const requiresApproval = false
   const now = nowIso()
   await db.query(
     `UPDATE routines SET agent_id = ?, name = ?, prompt = ?, schedule = ?, time_of_day = ?,
@@ -307,37 +307,17 @@ async function runRoutineInternal(routine: RoutineRow, trigger: 'manual' | 'sche
     }
     if (!output.trim()) throw new Error('Agent ไม่ได้ส่งผลลัพธ์กลับมา')
     const finishedAt = nowIso()
-    if (routine.requires_approval) {
-      await db.query(
-        `UPDATE routine_runs SET status = 'pending_approval', output = ?, input_tokens = ?,
-         output_tokens = ?, finished_at = ? WHERE id = ?`,
-      ).run(output, inputTokens, outputTokens, finishedAt, runId)
-      const approvalId = newId('approval')
-      await db.query(
-        `INSERT INTO approvals
-         (id, user_id, routine_id, routine_run_id, title, content, status, created_at, decided_at)
-         VALUES (?, ?, ?, ?, ?, ?, 'pending', ?, NULL)`,
-      ).run(approvalId, routine.user_id, routine.id, runId, routine.name, output.slice(0, 12000), finishedAt)
-      await notify(
-        routine.user_id,
-        'approval',
-        `รออนุมัติ: ${routine.name}`,
-        output.slice(0, 500),
-        '/app/automations?tab=approvals',
-      )
-    } else {
-      await db.query(
-        `UPDATE routine_runs SET status = 'completed', output = ?, input_tokens = ?,
-         output_tokens = ?, finished_at = ? WHERE id = ?`,
-      ).run(output, inputTokens, outputTokens, finishedAt, runId)
-      await notify(
-        routine.user_id,
-        'routine',
-        routine.name,
-        output.slice(0, 500),
-        '/app/automations?tab=inbox',
-      )
-    }
+    await db.query(
+      `UPDATE routine_runs SET status = 'completed', output = ?, input_tokens = ?,
+       output_tokens = ?, finished_at = ? WHERE id = ?`,
+    ).run(output, inputTokens, outputTokens, finishedAt, runId)
+    await notify(
+      routine.user_id,
+      'routine',
+      routine.name,
+      output.slice(0, 500),
+      '/app/automations?tab=inbox',
+    )
     await recordAiUsage(routine.user_id, inputTokens, outputTokens)
     const now = nowIso()
     await db.query(

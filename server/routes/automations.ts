@@ -3,7 +3,6 @@ import {
   AutomationError,
   automationOverview,
   createRoutine,
-  decideApproval,
   deleteRoutine,
   listNotifications,
   markAllNotificationsRead,
@@ -71,14 +70,4 @@ automationRoutes.post('/notifications/read-all', async (c) => {
 automationRoutes.post('/notifications/:id/read', async (c) => {
   await markNotificationRead(c.get('user').id, c.req.param('id'))
   return c.json({ ok: true })
-})
-
-automationRoutes.patch('/approvals/:id', async (c) => {
-  const body = await c.req.json().catch(() => null) as { status?: unknown } | null
-  if (body?.status !== 'approved' && body?.status !== 'rejected') return c.json({ error: 'สถานะไม่ถูกต้อง' }, 400)
-  try {
-    return c.json({ approval: await decideApproval(c.get('user').id, c.req.param('id'), body.status) })
-  } catch (error) {
-    return errorResponse(c, error)
-  }
 })

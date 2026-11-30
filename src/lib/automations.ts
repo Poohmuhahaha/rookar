@@ -1,10 +1,10 @@
 import { apiFetch } from './api/client'
-import type { Approval, Routine, RoutineRun, WorkspaceNotification } from '@/types'
+import type { Routine, RoutineRun, WorkspaceNotification } from '@/types'
 
 export type AutomationsOverview = {
   routines: Routine[]
   runs: RoutineRun[]
-  approvals: Approval[]
+  approvals: unknown[]
   notifications: WorkspaceNotification[]
   counts: {
     routines: number
@@ -24,7 +24,6 @@ export async function createRoutine(input: {
   schedule: string
   timeOfDay: string
   weekday?: number | null
-  requiresApproval: boolean
 }): Promise<Routine> {
   const data = await apiFetch<{ routine: Routine }>('/automations/routines', {
     method: 'POST',
@@ -50,13 +49,6 @@ export async function runRoutine(id: string): Promise<RoutineRun> {
   return data.run
 }
 
-export async function decideApproval(id: string, status: 'approved' | 'rejected'): Promise<Approval> {
-  const data = await apiFetch<{ approval: Approval }>(`/automations/approvals/${id}`, {
-    method: 'PATCH',
-    body: JSON.stringify({ status }),
-  })
-  return data.approval
-}
 
 export async function markNotificationRead(id: string): Promise<void> {
   await apiFetch(`/automations/notifications/${id}/read`, { method: 'POST' })

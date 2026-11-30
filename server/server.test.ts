@@ -354,17 +354,17 @@ describe('ROOKAR API', () => {
     expect(forbidden.status).toBe(403)
   })
 
-  it('creates a routine, runs it, and requires approval', async () => {
+  it('creates a routine and runs it automatically', async () => {
     const created = await jsonRequest('/api/automations/routines', {
       name: 'Daily test routine',
       prompt: 'สรุปกำไรล่าสุดให้หน่อย',
       schedule: 'daily',
       timeOfDay: '09:00',
-      requiresApproval: true,
     })
     expect(created.status).toBe(201)
-    const routine = (await created.json() as { routine: { id: string; nextRunAt: string | null } }).routine
+    const routine = (await created.json() as { routine: { id: string; nextRunAt: string | null; requiresApproval: boolean } }).routine
     expect(routine.nextRunAt).toBeTruthy()
+    expect(routine.requiresApproval).toBe(false)
 
     const run = await app.request(`/api/automations/routines/${routine.id}/run`, {
       method: 'POST',
@@ -372,27 +372,17 @@ describe('ROOKAR API', () => {
     })
     expect(run.status).toBe(201)
     const runData = (await run.json() as { run: { status: string; output: string | null } }).run
-    expect(runData.status).toBe('pending_approval')
+    expect(runData.status).toBe('completed')
     expect(runData.output).toBeTruthy()
 
     const overview = await app.request('/api/automations', { headers: { Cookie: cookie } })
     expect(overview.status).toBe(200)
     const data = await overview.json() as {
-      approvals: { id: string; status: string }[]
       notifications: { kind: string; readAt: string | null }[]
       counts: { pendingApprovals: number; unreadNotifications: number }
     }
-    expect(data.approvals.some((approval) => approval.status === 'pending')).toBe(true)
-    expect(data.notifications.some((notification) => notification.kind === 'approval')).toBe(true)
-    expect(data.counts.pendingApprovals).toBeGreaterThan(0)
+    expect(data.notifications.some((notification) => notification.kind === 'routine')).toBe(true)
     expect(data.counts.unreadNotifications).toBeGreaterThan(0)
-
-    const approval = data.approvals.find((item) => item.status === 'pending')
-    expect(approval).toBeTruthy()
-    const decided = await jsonRequest(`/api/automations/approvals/${approval!.id}`, { status: 'approved' }, 'PATCH')
-    expect(decided.status).toBe(200)
-    const decidedData = (await decided.json() as { approval: { status: string } }).approval
-    expect(decidedData.status).toBe('approved')
   })
 
   it('streams a grounded AI answer', async () => {

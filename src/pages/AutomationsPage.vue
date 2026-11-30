@@ -2,13 +2,11 @@
 import { computed, onMounted, ref } from 'vue'
 import {
   CalendarClock,
-  Check,
   Inbox,
   Loader2,
   Play,
   Plus,
   Power,
-  ShieldCheck,
   Trash2,
 } from '@lucide/vue'
 import PageHeader from '@/components/ui/PageHeader.vue'
@@ -18,7 +16,6 @@ import AppModal from '@/components/ui/AppModal.vue'
 import { apiFetch } from '@/lib/api/client'
 import {
   createRoutine,
-  decideApproval,
   deleteRoutine,
   getAutomations,
   markAllNotificationsRead,
@@ -30,14 +27,13 @@ import {
 import { useToast } from '@/lib/toast'
 import type { AgentProfile, Routine } from '@/types'
 
-type Tab = 'routines' | 'approvals' | 'inbox'
+type Tab = 'routines' | 'inbox'
 
 const toast = useToast()
 const tab = ref<Tab>('routines')
 const loading = ref(true)
 const saving = ref(false)
 const runningId = ref<string | null>(null)
-const decidingId = ref<string | null>(null)
 const overview = ref<AutomationsOverview | null>(null)
 const agents = ref<AgentProfile[]>([])
 const createOpen = ref(false)
@@ -48,13 +44,10 @@ const form = ref({
   schedule: 'daily' as 'manual' | 'daily' | 'weekly',
   timeOfDay: '09:00',
   weekday: 1,
-  requiresApproval: true,
 })
 
 const routines = computed(() => overview.value?.routines ?? [])
-const approvals = computed(() => overview.value?.approvals ?? [])
 const notifications = computed(() => overview.value?.notifications ?? [])
-const pendingApprovals = computed(() => approvals.value.filter((item) => item.status === 'pending'))
 const unread = computed(() => notifications.value.filter((item) => !item.readAt).length)
 
 function setTab(next: Tab) {
@@ -94,7 +87,6 @@ async function load() {
     ])
     overview.value = data
     agents.value = agentData.agents ?? []
-    if (new URLSearchParams(window.location.search).get('tab') === 'approvals') tab.value = 'approvals'
     if (new URLSearchParams(window.location.search).get('tab') === 'inbox') tab.value = 'inbox'
   } catch (error) {
     toast.error('โหลดงานอัตโนมัติไม่สำเร็จ', error instanceof Error ? error.message : undefined)
@@ -117,7 +109,6 @@ async function addRoutine() {
       schedule: form.value.schedule,
       timeOfDay: form.value.timeOfDay,
       weekday: form.value.weekday,
-      requiresApproval: form.value.requiresApproval,
     })
     createOpen.value = false
     form.value = {
@@ -127,7 +118,6 @@ async function addRoutine() {
       schedule: 'daily',
       timeOfDay: '09:00',
       weekday: 1,
-      requiresApproval: true,
     }
     await load()
     toast.success('สร้าง Routine แล้ว')
@@ -152,13 +142,11 @@ async function runNow(routine: Routine) {
   try {
     const run = await runRoutine(routine.id)
     await load()
-    if (run.status === 'pending_approval') {
-      toast.success('Agent ทำงานเสร็จแล้ว', 'ผลลัพธ์รออนุมัติในแท็บ Approvals')
-      tab.value = 'approvals'
-    } else if (run.status === 'failed') {
+    if (run.status === 'failed') {
       toast.error('Routine ล้มเหลว', run.error ?? undefined)
     } else {
-      toast.success('Routine ทำงานเสร็จแล้ว')
+      toast.success('Routine ทำงานเสร็จแล้ว', 'ผลลัพธ์อยู่ใน Inbox')
+      tab.value = 'inbox'
     }
   } catch (error) {
     toast.error('รัน Routine ไม่สำเร็จ', error instanceof Error ? error.message : undefined)
@@ -178,18 +166,6 @@ async function removeRoutine(routine: Routine) {
   }
 }
 
-async function decide(id: string, status: 'approved' | 'rejected') {
-  decidingId.value = id
-  try {
-    await decideApproval(id, status)
-    await load()
-    toast.success(status === 'approved' ? 'อนุมัติแล้ว' : 'ปฏิเสธแล้ว')
-  } catch (error) {
-    toast.error('อัปเดตไม่สำเร็จ', error instanceof Error ? error.message : undefined)
-  } finally {
-    decidingId.value = null
-  }
-}
 
 async function readNotification(id: string) {
   await markNotificationRead(id)
@@ -207,7 +183,7 @@ onMounted(load)
 <template>
   <PageHeader
     title="งานอัตโนมัติ"
-    description="ตั้ง Routine ให้ Agent ทำงานตามเวลา และตรวจผลลัพธ์ก่อนนำไปใช้"
+    description="ตั้ง Routine ให้ Agent ทำงานตามเวลา แล้วส่งผลลัพธ์เข้า Inbox อัตโนมัติ"
   >
     <template #actions>
       <AppButton size="sm" @click="createOpen = true">
@@ -219,15 +195,11 @@ onMounted(load)
     </template>
   </PageHeader>
 
-  <div class="grid gap-4 sm:grid-cols-3">
+  <div class="grid gap-4 sm:grid-cols-2">
     <div class="rounded-2xl bg-surface p-4">
       <p class="text-[11px] text-muted">Routines</p>
       <p class="mt-1 text-2xl font-bold text-ink">{{ overview?.counts.routines ?? 0 }}</p>
     </div>
-    <button type="button" class="rounded-2xl bg-surface p-4 text-left" @click="setTab('approvals')">
-      <p class="text-[11px] text-muted">รออนุมัติ</p>
-      <p class="mt-1 text-2xl font-bold text-ink">{{ pendingApprovals.length }}</p>
-    </button>
     <button type="button" class="rounded-2xl bg-surface p-4 text-left" @click="setTab('inbox')">
       <p class="text-[11px] text-muted">ยังไม่อ่าน</p>
       <p class="mt-1 text-2xl font-bold text-ink">{{ unread }}</p>
@@ -243,16 +215,6 @@ onMounted(load)
     >
       <CalendarClock class="h-3.5 w-3.5" aria-hidden="true" />
       Routines
-    </button>
-    <button
-      type="button"
-      class="inline-flex h-10 shrink-0 items-center gap-1.5 rounded-xl px-4 text-[12px] font-semibold transition"
-      :class="tab === 'approvals' ? 'bg-black text-white' : 'text-muted hover:text-ink'"
-      @click="setTab('approvals')"
-    >
-      <ShieldCheck class="h-3.5 w-3.5" aria-hidden="true" />
-      Approvals
-      <span v-if="pendingApprovals.length" class="rounded-full bg-white/15 px-1.5 text-[10px]">{{ pendingApprovals.length }}</span>
     </button>
     <button
       type="button"
@@ -282,7 +244,6 @@ onMounted(load)
           <div class="flex flex-wrap items-center gap-2">
             <h2 class="text-[14px] font-semibold text-ink">{{ routine.name }}</h2>
             <AppBadge :tone="routine.enabled ? 'success' : 'neutral'">{{ routine.enabled ? 'เปิด' : 'ปิด' }}</AppBadge>
-            <span v-if="routine.requiresApproval" class="rounded-full bg-amber-100 px-2 py-0.5 text-[9px] font-semibold text-amber-800">ต้องอนุมัติ</span>
           </div>
           <p class="mt-1 line-clamp-2 text-[12px] leading-relaxed text-muted">{{ routine.prompt }}</p>
           <p class="mt-2 text-[10.5px] text-faint">
@@ -326,50 +287,6 @@ onMounted(load)
         สร้าง Routine ให้ Agent ทำงานประจำ เช่น สรุปยอดขายทุกเช้า หรือตรวจต้นทุนทุกสัปดาห์
       </p>
       <AppButton size="sm" class="mt-4" @click="createOpen = true">สร้าง Routine</AppButton>
-    </div>
-  </section>
-
-  <section v-else-if="tab === 'approvals'" class="mt-4 space-y-3">
-    <article
-      v-for="approval in pendingApprovals"
-      :key="approval.id"
-      class="rounded-2xl bg-surface p-4 sm:p-5"
-    >
-      <div class="flex flex-wrap items-start justify-between gap-2">
-        <div>
-          <h2 class="text-[14px] font-semibold text-ink">{{ approval.title }}</h2>
-          <p class="mt-1 text-[10.5px] text-faint">{{ formatDate(approval.createdAt) }}</p>
-        </div>
-        <AppBadge tone="warning">รออนุมัติ</AppBadge>
-      </div>
-      <p class="mt-3 max-h-48 overflow-y-auto whitespace-pre-wrap rounded-xl bg-white/60 p-3 text-[12px] leading-relaxed text-ink-soft">
-        {{ approval.content }}
-      </p>
-      <div class="mt-3 flex flex-wrap justify-end gap-2">
-        <AppButton
-          size="sm"
-          variant="secondary"
-          :disabled="decidingId === approval.id"
-          @click="decide(approval.id, 'rejected')"
-        >
-          ปฏิเสธ
-        </AppButton>
-        <AppButton
-          size="sm"
-          :loading="decidingId === approval.id"
-          @click="decide(approval.id, 'approved')"
-        >
-          <template #left>
-            <Check class="h-3.5 w-3.5" aria-hidden="true" />
-          </template>
-          อนุมัติ
-        </AppButton>
-      </div>
-    </article>
-    <div v-if="pendingApprovals.length === 0" class="rounded-2xl bg-surface px-5 py-12 text-center">
-      <ShieldCheck class="mx-auto h-7 w-7 text-faint" aria-hidden="true" />
-      <h2 class="mt-3 text-[14px] font-semibold text-ink">ไม่มีรายการรออนุมัติ</h2>
-      <p class="mt-1 text-[12px] text-muted">ผลลัพธ์จาก Routine ที่ต้องอนุมัติจะมาแสดงที่นี่</p>
     </div>
   </section>
 
@@ -455,10 +372,6 @@ onMounted(load)
           </select>
         </label>
       </div>
-      <label class="flex items-center gap-2 text-[12px] text-ink">
-        <input v-model="form.requiresApproval" type="checkbox" class="h-4 w-4 rounded border-neutral-300" />
-        ต้องอนุมัติผลลัพธ์ก่อน
-      </label>
     </div>
     <template #footer>
       <AppButton variant="secondary" @click="createOpen = false">ยกเลิก</AppButton>
