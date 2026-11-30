@@ -315,8 +315,8 @@ async function runRoutineInternal(routine: RoutineRow, trigger: 'manual' | 'sche
       routine.user_id,
       'routine',
       routine.name,
-      output.slice(0, 500),
-      '/app/automations?tab=inbox',
+      output.slice(0, 12000),
+      `/app/automations?tab=inbox&run=${runId}`,
     )
     await recordAiUsage(routine.user_id, inputTokens, outputTokens)
     const now = nowIso()
@@ -332,7 +332,7 @@ async function runRoutineInternal(routine: RoutineRow, trigger: 'manual' | 'sche
     await db.query(
       `UPDATE routine_runs SET status = 'failed', error = ?, finished_at = ? WHERE id = ?`,
     ).run(message.slice(0, 2000), finishedAt, runId)
-    await notify(routine.user_id, 'error', `Routine ล้มเหลว: ${routine.name}`, message.slice(0, 500), '/app/automations?tab=inbox')
+    await notify(routine.user_id, 'error', `Routine ล้มเหลว: ${routine.name}`, message.slice(0, 12000), `/app/automations?tab=inbox&run=${runId}`)
     const now = nowIso()
     await db.query(
       'UPDATE routines SET last_run_at = ?, next_run_at = ?, updated_at = ? WHERE id = ?',
@@ -380,6 +380,13 @@ export async function listRuns(userId: string, limit = 30): Promise<RoutineRun[]
     .query<RunRow>('SELECT * FROM routine_runs WHERE user_id = ? ORDER BY created_at DESC LIMIT ?')
     .all(userId, Math.max(1, Math.min(100, limit)))
   return rows.map(mapRun)
+}
+
+export async function getRoutineRun(userId: string, id: string): Promise<RoutineRun | null> {
+  const row = await db
+    .query<RunRow>('SELECT * FROM routine_runs WHERE id = ? AND user_id = ?')
+    .get(id, userId)
+  return row ? mapRun(row) : null
 }
 
 export async function listApprovals(userId: string): Promise<Approval[]> {

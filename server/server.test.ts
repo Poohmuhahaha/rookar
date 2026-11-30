@@ -381,8 +381,18 @@ describe('ROOKAR API', () => {
       notifications: { kind: string; readAt: string | null }[]
       counts: { pendingApprovals: number; unreadNotifications: number }
     }
-    expect(data.notifications.some((notification) => notification.kind === 'routine')).toBe(true)
+    const routineNote = data.notifications.find((notification) => notification.kind === 'routine')
+    expect(routineNote).toBeTruthy()
     expect(data.counts.unreadNotifications).toBeGreaterThan(0)
+    const runId = routineNote && 'href' in routineNote
+      ? new URL(routineNote.href as string, 'http://localhost').searchParams.get('run')
+      : null
+    expect(runId).toBeTruthy()
+    const result = await app.request(`/api/automations/runs/${runId}`, { headers: { Cookie: cookie } })
+    expect(result.status).toBe(200)
+    const resultData = (await result.json() as { run: { status: string; output: string | null } }).run
+    expect(resultData.status).toBe('completed')
+    expect(resultData.output).toBeTruthy()
   })
 
   it('streams a grounded AI answer', async () => {

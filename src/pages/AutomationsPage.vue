@@ -18,6 +18,7 @@ import {
   createRoutine,
   deleteRoutine,
   getAutomations,
+  getRoutineRun,
   markAllNotificationsRead,
   markNotificationRead,
   runRoutine,
@@ -25,7 +26,7 @@ import {
   type AutomationsOverview,
 } from '@/lib/automations'
 import { useToast } from '@/lib/toast'
-import type { AgentProfile, Routine } from '@/types'
+import type { AgentProfile, Routine, RoutineRun, WorkspaceNotification } from '@/types'
 
 type Tab = 'routines' | 'inbox'
 
@@ -37,6 +38,10 @@ const runningId = ref<string | null>(null)
 const overview = ref<AutomationsOverview | null>(null)
 const agents = ref<AgentProfile[]>([])
 const createOpen = ref(false)
+const selectedNotification = ref<WorkspaceNotification | null>(null)
+const resultOpen = ref(false)
+const resultLoading = ref(false)
+const resultRun = ref<RoutineRun | null>(null)
 const form = ref({
   name: '',
   prompt: '',
@@ -49,6 +54,7 @@ const form = ref({
 const routines = computed(() => overview.value?.routines ?? [])
 const notifications = computed(() => overview.value?.notifications ?? [])
 const unread = computed(() => notifications.value.filter((item) => !item.readAt).length)
+const resultOutput = computed(() => resultRun.value?.output ?? selectedNotification.value?.body ?? '')
 
 function setTab(next: Tab) {
   tab.value = next
@@ -167,9 +173,32 @@ async function removeRoutine(routine: Routine) {
 }
 
 
-async function readNotification(id: string) {
-  await markNotificationRead(id)
-  await load()
+async function openNotification(notification: WorkspaceNotification) {
+  selectedNotification.value = notification
+  resultRun.value = null
+  resultOpen.value = true
+  try {
+    await markNotificationRead(notification.id)
+    notification.readAt = new Date().toISOString()
+  } catch {
+    // keep the result view open even if read receipt fails
+  }
+  const runId = (() => {
+    try {
+      return notification.href ? new URL(notification.href, window.location.origin).searchParams.get('run') : null
+    } catch {
+      return null
+    }
+  })()
+  if (!runId) return
+  resultLoading.value = true
+  try {
+    resultRun.value = await getRoutineRun(runId)
+  } catch (error) {
+    toast.error('โหลดผลลัพธ์ไม่สำเร็จ', error instanceof Error ? error.message : undefined)
+  } finally {
+    resultLoading.value = false
+  }
 }
 
 async function readAll() {
@@ -300,7 +329,7 @@ onMounted(load)
       type="button"
       class="flex w-full items-start gap-3 rounded-2xl p-4 text-left transition"
       :class="notification.readAt ? 'bg-surface' : 'bg-white ring-1 ring-black/5'"
-      @click="readNotification(notification.id)"
+      @click="openNotification(notification)"
     >
       <span class="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-full" :class="notification.kind === 'error' ? 'bg-danger-soft text-danger' : notification.kind === 'approval' ? 'bg-amber-100 text-amber-800' : 'bg-neutral-100 text-ink'">
         <Inbox class="h-4 w-4" aria-hidden="true" />
@@ -376,6 +405,30 @@ onMounted(load)
     <template #footer>
       <AppButton variant="secondary" @click="createOpen = false">ยกเลิก</AppButton>
       <AppButton :loading="saving" @click="addRoutine">สร้าง Routine</AppButton>
+    </template>
+  </AppModal>
+
+  <AppModal
+    :open="resultOpen"
+    title="ผลลัพธ์จาก Routine"
+    :description="selectedNotification?.title"
+    size="xl"
+    @update:open="resultOpen = $event"
+  >
+    <div v-if="selectedNotification" class="space-y-3">
+      <div class="flex flex-wrap items-center gap-2 text-[10.5px] text-muted">
+        <AppBadge tone="success">{{ resultRun?.status === 'failed' ? 'ล้มเหลว' : 'เสร็จแล้ว' }}</AppBadge>
+        <span>{{ formatDate(selectedNotification.createdAt) }}</span>
+        <span v-if="resultRun">· {{ resultRun.inputTokens + resultRun.outputTokens }} tokens</span>
+      </div>
+      <div v-if="resultLoading" class="skeleton h-32 rounded-xl" />
+      <pre v-else class="max-h-[55vh] overflow-y-auto whitespace-pre-wrap break-words rounded-xl bg-white/70 p-4 font-sans text-[12.5px] leading-relaxed text-ink-soft">{{ resultOutput }}</pre>
+      <p v-if="!resultRun" class="text-[10.5px] leading-relaxed text-muted">
+        รายการเก่ายังไม่มีรหัสผลลัพธ์แบบเต็ม ให้รัน Routine ใหม่เพื่อดูผลลัพธ์ทั้งหมด
+      </p>
+    </div>
+    <template #footer>
+      <AppButton variant="secondary" @click="resultOpen = false">ปิด</AppButton>
     </template>
   </AppModal>
 </template>

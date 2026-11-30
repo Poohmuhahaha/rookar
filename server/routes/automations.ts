@@ -3,6 +3,7 @@ import {
   AutomationError,
   automationOverview,
   createRoutine,
+  getRoutineRun,
   deleteRoutine,
   listNotifications,
   markAllNotificationsRead,
@@ -56,6 +57,12 @@ automationRoutes.post('/routines/:id/run', async (c) => {
   } catch (error) {
     return errorResponse(c, error)
   }
+})
+
+automationRoutes.get('/runs/:id', async (c) => {
+  const run = await getRoutineRun(c.get('user').id, c.req.param('id'))
+  if (!run) return c.json({ error: 'ไม่พบผลลัพธ์' }, 404)
+  return c.json({ run })
 })
 
 automationRoutes.get('/notifications', async (c) => {

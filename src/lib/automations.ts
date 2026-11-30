@@ -40,6 +40,11 @@ export async function updateRoutine(id: string, input: Record<string, unknown>):
   return data.routine
 }
 
+export async function getRoutineRun(id: string): Promise<RoutineRun> {
+  const data = await apiFetch<{ run: RoutineRun }>(`/automations/runs/${id}`)
+  return data.run
+}
+
 export async function deleteRoutine(id: string): Promise<void> {
   await apiFetch(`/automations/routines/${id}`, { method: 'DELETE' })
 }
