@@ -420,6 +420,15 @@ const quickPrompts = computed(() => {
 
 async function resumeActiveRuns() {
   const runs = await listActiveChatRuns().catch(() => [])
+  const activeConversationIds = new Set(runs.map((run) => run.conversationId))
+  for (const conversation of history.value) {
+    if (activeConversationIds.has(conversation.id)) continue
+    for (const message of conversation.messages) {
+      if (!message.streaming) continue
+      message.streaming = false
+      if (!message.content.trim()) message.content = 'การตอบถูกหยุดก่อนเสร็จ'
+    }
+  }
   for (const run of runs) {
     const conversation = history.value.find((item) => item.id === run.conversationId)
     if (!conversation) continue

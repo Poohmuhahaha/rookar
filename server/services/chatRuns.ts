@@ -164,6 +164,14 @@ export async function getChatRun(userId: string, id: string): Promise<ChatRun | 
 }
 
 export async function listActiveChatRuns(userId: string): Promise<ChatRun[]> {
+  const staleBefore = new Date(Date.now() - 10 * 60 * 1000).toISOString()
+  const now = nowIso()
+  await db
+    .query(
+      `UPDATE chat_runs SET status = 'failed', error = 'Background run timed out', updated_at = ?, finished_at = ?
+       WHERE user_id = ? AND status IN ('queued','running') AND updated_at < ?`,
+    )
+    .run(now, now, userId, staleBefore)
   const rows = await db
     .query<ChatRunRow>(
       `SELECT * FROM chat_runs WHERE user_id = ? AND status IN ('queued','running')
