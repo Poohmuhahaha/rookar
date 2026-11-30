@@ -5,6 +5,7 @@ import { useQuery, useQueryClient } from '@tanstack/vue-query'
 import {
   ArrowUp,
   Check,
+  ChevronRight,
   CircleStop,
   Database,
   FileSpreadsheet,
@@ -1072,16 +1073,20 @@ async function copyMessage(text: string) {
             v-for="agent in activeAgents"
             :key="agent.id"
             type="button"
-            class="flex items-start gap-3 rounded-2xl border border-black/10 bg-white p-4 text-left transition hover:border-black/25 hover:bg-neutral-50"
+            class="group relative flex items-start gap-3 rounded-[20px] border border-black/[0.08] bg-white p-4 text-left shadow-[0_2px_10px_rgba(0,0,0,0.05)] ring-1 ring-black/[0.02] transition duration-200 hover:-translate-y-0.5 hover:border-black/20 hover:shadow-[0_10px_28px_rgba(0,0,0,0.12)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-black focus-visible:ring-offset-2"
+            :aria-label="`เลือก ${agent.name}`"
             @click="selectAgent(agent)"
           >
             <AgentAvatar :name="agent.name" :color="agent.color" :config="agent.avatarConfig" size="md" />
-            <span class="min-w-0 flex-1">
+            <span class="min-w-0 flex-1 pr-6">
               <span class="block truncate text-[13px] font-semibold text-ink">{{ agent.name }}</span>
               <span class="mt-0.5 block text-[11.5px] leading-relaxed text-muted">{{ agent.role }}</span>
               <span class="mt-2 inline-flex rounded-full bg-neutral-100 px-2 py-0.5 text-[10px] font-semibold text-muted">
                 {{ agent.categoryLabel }}
               </span>
+            </span>
+            <span class="absolute right-3 top-1/2 flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-full bg-neutral-100 text-muted transition group-hover:bg-black group-hover:text-white">
+              <ChevronRight class="h-3.5 w-3.5" aria-hidden="true" />
             </span>
           </button>
         </div>
