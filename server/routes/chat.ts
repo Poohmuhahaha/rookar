@@ -63,19 +63,18 @@ type ChatRunBody = ChatBody & {
   userContent?: string
 }
 
-function dispatchChatRun(env: unknown, runId: string) {
-  const bindings = env as { CHAT_RUNS?: DurableObjectNamespaceLike } | undefined
+async function dispatchChatRun(env: unknown, runId: string) {
+  const bindings = env as { DB?: unknown; CHAT_RUNS?: DurableObjectNamespaceLike } | undefined
   if (bindings?.CHAT_RUNS) {
     const stub = bindings.CHAT_RUNS.get(bindings.CHAT_RUNS.idFromName(runId))
-    void stub.fetch('https://chat-run/start', {
+    const response = await stub.fetch('https://chat-run/start', {
       method: 'POST',
       body: JSON.stringify({ runId }),
-    }).catch((error) => {
-      console.error('[chat-runs] durable object dispatch failed', error)
-      void executeChatRun(runId)
     })
+    if (!response.ok) throw new Error(`Background runner returned ${response.status}`)
     return
   }
+  if (bindings?.DB) throw new Error('CHAT_RUNS binding is missing')
   void executeChatRun(runId)
 }
 
@@ -175,7 +174,12 @@ chatRoutes.post('/runs', async (c) => {
   }
   try {
     const run = await createChatRun(user.id, payload)
-    dispatchChatRun(c.env, run.id)
+    try {
+      await dispatchChatRun(c.env, run.id)
+    } catch (error) {
+      await cancelChatRun(user.id, run.id).catch(() => undefined)
+      return c.json({ error: error instanceof Error ? error.message : 'Background runner ไม่พร้อมใช้งาน' }, 503)
+    }
     return c.json({ run }, 202)
   } catch (error) {
     if (error instanceof ChatRunError) return c.json({ error: error.message }, error.status as 400 | 409 | 500)

@@ -257,11 +257,15 @@ export function startConversationRun(options: StartRunOptions): boolean {
       })
       run.runId = serverRun.id
       if (run.stopRequested && !run.detached) await cancelChatRun(serverRun.id).catch(() => undefined)
+      const queuedAt = Date.now()
       while (!run.stopRequested) {
         const state = await getChatRun(serverRun.id)
         applyServerMessages(assistants, state.messages)
         options.onUpdate?.()
         if (state.status === 'completed' || state.status === 'failed' || state.status === 'cancelled') break
+        if (state.status === 'queued' && Date.now() - queuedAt > 15_000) {
+          throw new Error('Background worker ยังไม่เริ่มทำงาน — กรุณาตรวจสอบ CHAT_RUNS binding')
+        }
         await wait(900)
       }
       if (run.stopRequested && !run.detached) {
