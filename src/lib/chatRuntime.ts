@@ -264,27 +264,31 @@ export function startConversationRun(options: StartRunOptions): boolean {
         if (state.status === 'completed' || state.status === 'failed' || state.status === 'cancelled') break
         await wait(900)
       }
-      if (run.stopRequested) {
+      if (run.stopRequested && !run.detached) {
         for (const message of assistants) {
           if (!message.content.trim()) message.content = 'หยุดการตอบแล้ว'
           message.streaming = false
         }
       }
     } catch (error) {
-      for (const assistant of assistants) {
-        assistant.streaming = false
-        assistant.error = true
-        assistant.errorMessage = error instanceof Error ? error.message : 'ไม่สามารถเริ่มงาน background ได้'
-        if (!assistant.content.trim()) assistant.content = 'ขออภัยครับ ระบบไม่สามารถสร้างคำตอบได้ในขณะนี้ กรุณาลองถามอีกครั้ง'
+      if (!run.detached) {
+        for (const assistant of assistants) {
+          assistant.streaming = false
+          assistant.error = true
+          assistant.errorMessage = error instanceof Error ? error.message : 'ไม่สามารถเริ่มงาน background ได้'
+          if (!assistant.content.trim()) assistant.content = 'ขออภัยครับ ระบบไม่สามารถสร้างคำตอบได้ในขณะนี้ กรุณาลองถามอีกครั้ง'
+        }
+        pushToast('AI ตอบไม่สำเร็จ', {
+          description: error instanceof Error ? error.message : 'ไม่สามารถเริ่มงาน background ได้',
+          tone: 'error',
+        })
       }
-      pushToast('AI ตอบไม่สำเร็จ', {
-        description: error instanceof Error ? error.message : 'ไม่สามารถเริ่มงาน background ได้',
-        tone: 'error',
-      })
     } finally {
-      for (const assistant of assistants) assistant.streaming = false
-      updateConversationPreview(conversation)
-      await saveConversations(history)
+      if (!run.detached) {
+        for (const assistant of assistants) assistant.streaming = false
+        updateConversationPreview(conversation)
+        await saveConversations(history)
+      }
       if (activeRuns.get(conversation.id) === run) activeRuns.delete(conversation.id)
       options.onDone?.()
     }
