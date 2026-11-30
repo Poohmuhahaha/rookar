@@ -437,9 +437,9 @@ watch(
       if (conversation) selectConversation(conversation)
       else openChatPicker()
     } else if (pendingChat === 'new') {
-      startNewChat()
+      startNewChat(false)
     } else {
-      openChatPicker()
+      startNewChat(false)
     }
   },
   { immediate: true },
@@ -470,7 +470,7 @@ watch(
         ignoreNextChatReset = false
         return
       }
-      openChatPicker()
+      startNewChat(false)
       return
     }
     if (chat === activeId.value) return
@@ -964,7 +964,7 @@ function chooseConversation(conversation: Conversation) {
 
 function newChatFromHistory() {
   ignoreNextChatReset = true
-  startNewChat()
+  startNewChat(false)
   historyOpen.value = false
   void router.navigate({ to: '/app/assistant', search: { chat: 'new' }, replace: true })
 }
