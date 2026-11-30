@@ -298,6 +298,7 @@ async function runRoutineInternal(routine: RoutineRow, trigger: 'manual' | 'sche
       allowConsultation: false,
       conversationId: `routine_${routine.id}`,
       language: 'th',
+      maxOutputTokens: 2000,
       routine: { name: routine.name, scheduledAt: routine.last_run_at },
     })) {
       if (event.type === 'token') output += event.value ?? ''

@@ -37,6 +37,7 @@ export type ChatContext = {
   conversationId?: string
   plan?: string | null
   signal?: AbortSignal
+  maxOutputTokens?: number
   routine?: { name: string; scheduledAt?: string | null }
 }
 
@@ -296,6 +297,7 @@ async function buildSystemPrompt(userId: string, context: ChatContext): Promise<
         'It has already been scheduled and triggered by ROOKAR. You are producing the result for the Inbox.',
         'Do not say that you lack scheduling or notification features. Do not tell the user to open chat and ask manually.',
         'Produce the requested deliverable now. If the task asks for a message or report, return the final text only.',
+        'ให้ผลลัพธ์ที่สมบูรณ์ มีบริบท และขั้นตอนถัดไปที่นำไปใช้ได้จริง ไม่ต้องตัดให้สั้นเกินไป',
         context.routine.scheduledAt ? `Scheduled for: ${context.routine.scheduledAt}` : '',
       ].filter(Boolean).join('\n'),
     )
@@ -806,7 +808,7 @@ export async function* streamAnswer(userId: string, context: ChatContext): Async
     context: toolContext,
     sessionId,
     signal: context.signal,
-    maxOutputTokens: limits.maxOutputTokens,
+    maxOutputTokens: context.maxOutputTokens ?? limits.maxOutputTokens,
     images: context.images,
     allowConsultation: context.allowConsultation !== false,
   })) {

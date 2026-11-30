@@ -14,6 +14,7 @@ import PageHeader from '@/components/ui/PageHeader.vue'
 import AppBadge from '@/components/ui/AppBadge.vue'
 import AppButton from '@/components/ui/AppButton.vue'
 import AppModal from '@/components/ui/AppModal.vue'
+import MarkdownText from '@/components/ui/MarkdownText.vue'
 import { apiFetch } from '@/lib/api/client'
 import {
   createRoutine,
@@ -446,7 +447,9 @@ onMounted(load)
         <span v-if="resultRun">· {{ resultRun.inputTokens + resultRun.outputTokens }} tokens</span>
       </div>
       <div v-if="resultLoading" class="skeleton h-32 rounded-xl" />
-      <pre v-else class="max-h-[55vh] overflow-y-auto whitespace-pre-wrap break-words rounded-xl bg-white/70 p-4 font-sans text-[12.5px] leading-relaxed text-ink-soft">{{ resultOutput }}</pre>
+      <div v-else class="max-h-[55vh] overflow-y-auto rounded-xl bg-white/70 p-4 text-[12.5px] leading-relaxed text-ink-soft">
+        <MarkdownText :content="resultOutput" />
+      </div>
       <p v-if="!resultRun" class="text-[10.5px] leading-relaxed text-muted">
         รายการเก่ายังไม่มีรหัสผลลัพธ์แบบเต็ม ให้รัน Routine ใหม่เพื่อดูผลลัพธ์ทั้งหมด
       </p>
