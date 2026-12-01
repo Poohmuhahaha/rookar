@@ -389,7 +389,7 @@ export const AGENT_TOOLS: AgentTool[] = [
       const plan = await createAgriculturePlan(context.userId, parsed.data)
       const top = plan.allocations[0]
       const summary = top
-        ? `แนะนำ ${top.cropName} ${top.areaRai} ไร่ · กำไรคาดการณ์ ${plan.totals.profit.toLocaleString('th-TH')} บาท · margin ${plan.totals.margin}%`
+        ? `แนะนำ ${top.cropName} ${top.areaRai} ไร่ · ใช้พื้นที่ ${plan.totals.areaUsed}/${plan.input.areaRai} ไร่ · กำไรคาดการณ์ ${plan.totals.profit.toLocaleString('th-TH')} บาท · margin ${plan.totals.margin}% · คำเตือน ${plan.warnings.length} ข้อ`
         : plan.warnings[0] ?? 'ยังคำนวณแผนปลูกไม่ได้'
       return {
         summary,

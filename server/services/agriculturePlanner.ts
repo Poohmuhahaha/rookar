@@ -56,7 +56,7 @@ export const AGRICULTURE_CROPS: AgricultureCrop[] = [
     yieldPerRai: 250,
     pricePerKg: 95,
     priceRange: [60, 140],
-    laborPerRai: 4,
+    laborPerRai: 0.2,
     waterNeed: 'medium',
     riskLevel: 'medium',
     maxShare: 0.6,
@@ -74,7 +74,7 @@ export const AGRICULTURE_CROPS: AgricultureCrop[] = [
     yieldPerRai: 450,
     pricePerKg: 15,
     priceRange: [13, 18],
-    laborPerRai: 3,
+    laborPerRai: 0.1,
     waterNeed: 'high',
     riskLevel: 'medium',
     maxShare: 0.7,
@@ -91,7 +91,7 @@ export const AGRICULTURE_CROPS: AgricultureCrop[] = [
     yieldPerRai: 3_500,
     pricePerKg: 2.8,
     priceRange: [2.2, 3.5],
-    laborPerRai: 3,
+    laborPerRai: 0.08,
     waterNeed: 'low',
     riskLevel: 'medium',
     maxShare: 0.7,
@@ -108,7 +108,7 @@ export const AGRICULTURE_CROPS: AgricultureCrop[] = [
     yieldPerRai: 1_200,
     pricePerKg: 12,
     priceRange: [8, 16],
-    laborPerRai: 4,
+    laborPerRai: 0.2,
     waterNeed: 'medium',
     riskLevel: 'medium',
     maxShare: 0.5,
@@ -125,7 +125,7 @@ export const AGRICULTURE_CROPS: AgricultureCrop[] = [
     yieldPerRai: 1_200,
     pricePerKg: 40,
     priceRange: [25, 60],
-    laborPerRai: 8,
+    laborPerRai: 0.6,
     waterNeed: 'high',
     riskLevel: 'high',
     maxShare: 0.4,
@@ -142,7 +142,7 @@ export const AGRICULTURE_CROPS: AgricultureCrop[] = [
     yieldPerRai: 2_500,
     pricePerKg: 12,
     priceRange: [8, 16],
-    laborPerRai: 4,
+    laborPerRai: 0.25,
     waterNeed: 'medium',
     riskLevel: 'medium',
     maxShare: 0.6,
@@ -159,7 +159,7 @@ export const AGRICULTURE_CROPS: AgricultureCrop[] = [
     yieldPerRai: 1_500,
     pricePerKg: 18,
     priceRange: [12, 25],
-    laborPerRai: 6,
+    laborPerRai: 0.6,
     waterNeed: 'high',
     riskLevel: 'high',
     maxShare: 0.4,
@@ -176,7 +176,7 @@ export const AGRICULTURE_CROPS: AgricultureCrop[] = [
     yieldPerRai: 10_000,
     pricePerKg: 1.3,
     priceRange: [1.1, 1.5],
-    laborPerRai: 4,
+    laborPerRai: 0.12,
     waterNeed: 'medium',
     riskLevel: 'medium',
     maxShare: 0.7,
@@ -193,7 +193,7 @@ export const AGRICULTURE_CROPS: AgricultureCrop[] = [
     yieldPerRai: 250,
     pricePerKg: 60,
     priceRange: [50, 70],
-    laborPerRai: 2,
+    laborPerRai: 0.05,
     waterNeed: 'medium',
     riskLevel: 'high',
     maxShare: 0.7,
@@ -330,22 +330,21 @@ export function calculateAgriculturePlan(input: AgriculturePlanInput): Agricultu
   const ranked = [...candidates].sort((a, b) => riskAdjustedProfit(b) - riskAdjustedProfit(a))
   let remainingArea = areaRai
   let remainingBudget = budgetThb ?? Number.POSITIVE_INFINITY
-  let remainingLabor = laborWorkers ?? Number.POSITIVE_INFINITY
+  let laborRequired = 0
   const allocations: AgriculturePlanAllocation[] = []
 
   for (const crop of ranked) {
     if (remainingArea < MIN_ALLOCATION_RAI) break
     const budgetArea = Number.isFinite(remainingBudget) ? remainingBudget / crop.costPerRai : Number.POSITIVE_INFINITY
-    const laborArea = Number.isFinite(remainingLabor) ? remainingLabor / crop.laborPerRai : Number.POSITIVE_INFINITY
     const shareArea = areaRai * crop.maxShare
-    const allocatable = Math.min(remainingArea, budgetArea, laborArea, shareArea)
+    const allocatable = Math.min(remainingArea, budgetArea, shareArea)
     if (allocatable < MIN_ALLOCATION_RAI) continue
 
     const area = round(allocatable, 2)
     allocations.push(toAllocation(crop, area))
     remainingArea = round(remainingArea - area, 2)
+    laborRequired += crop.laborPerRai * area
     if (Number.isFinite(remainingBudget)) remainingBudget = Math.max(0, remainingBudget - crop.costPerRai * area)
-    if (Number.isFinite(remainingLabor)) remainingLabor = Math.max(0, remainingLabor - crop.laborPerRai * area)
   }
 
   if (allocations.length === 0) {
@@ -359,9 +358,6 @@ export function calculateAgriculturePlan(input: AgriculturePlanInput): Agricultu
     if (maxAreaWithBudget !== null) {
       warnings.push(`ถ้าคงงบเดิม ปลูกได้ประมาณ ${maxAreaWithBudget} ไร่ หรือต้องเพิ่มงบเป็นอย่างน้อย ${minBudgetForArea.toLocaleString('th-TH')} บาท`)
     }
-    if (laborWorkers !== null) {
-      warnings.push(`แรงงาน ${laborWorkers} คน อาจไม่พอสำหรับพื้นที่ ${areaRai} ไร่ ต้องตรวจสอบแรงงานต่อไร่ของพืชที่เลือก`)
-    }
   }
 
   const areaUsed = round(allocations.reduce((sum, item) => sum + item.areaRai, 0), 2)
@@ -371,8 +367,13 @@ export function calculateAgriculturePlan(input: AgriculturePlanInput): Agricultu
   const profit = revenue - cost
   const totalYield = allocations.reduce((sum, item) => sum + item.yieldKg, 0)
 
+  if (laborWorkers !== null && laborRequired > laborWorkers) {
+    warnings.push(
+      `แรงงานที่แผนนี้ต้องใช้ประมาณ ${round(laborRequired, 1)} คน แต่มี ${laborWorkers} คน ควรวางแผนจ้างเพิ่มหรือใช้เครื่องจักรทดแทน`,
+    )
+  }
   if (areaUnused >= MIN_ALLOCATION_RAI) {
-    warnings.push(`ยังมีพื้นที่ว่าง ${areaUnused} ไร่ จากข้อจำกัดงบ/แรงงาน/สัดส่วนพืชที่แนะนำ`)
+    warnings.push(`ยังมีพื้นที่ว่าง ${areaUnused} ไร่ จากข้อจำกัดงบและสัดส่วนพืชที่แนะนำ`)
   }
   if (allocations.some((item) => item.cropId === 'rubber')) {
     warnings.push('ยางพาราเริ่มกรีดได้หลังปลูกประมาณ 6-7 ปี จึงไม่เหมาะกับแผนที่ต้องการผลตอบแทนระยะสั้น')
@@ -416,6 +417,25 @@ function parsePlanRow(row: AgriculturePlanRow): AgriculturePlan | null {
   }
 }
 
+let planTableReady = false
+
+async function ensureAgriculturePlanTable() {
+  if (planTableReady) return
+  await db.query(
+    `CREATE TABLE IF NOT EXISTS agriculture_plans (
+       id TEXT PRIMARY KEY,
+       user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+       input_json TEXT NOT NULL,
+       result_json TEXT NOT NULL,
+       created_at TEXT NOT NULL
+     )`,
+  ).run()
+  await db.query(
+    'CREATE INDEX IF NOT EXISTS idx_agriculture_plans_user ON agriculture_plans(user_id, created_at DESC)',
+  ).run()
+  planTableReady = true
+}
+
 export async function createAgriculturePlan(
   userId: string,
   input: AgriculturePlanInput,
@@ -423,33 +443,51 @@ export async function createAgriculturePlan(
   const plan = calculateAgriculturePlan(input)
   const id = newId('agriplan')
   const createdAt = nowIso()
-  await db.query(
-    `INSERT INTO agriculture_plans (id, user_id, input_json, result_json, created_at)
-     VALUES (?, ?, ?, ?, ?)`,
-  ).run(id, userId, JSON.stringify(input), JSON.stringify(plan), createdAt)
-  return { ...plan, id, createdAt }
+  try {
+    await ensureAgriculturePlanTable()
+    await db.query(
+      `INSERT INTO agriculture_plans (id, user_id, input_json, result_json, created_at)
+       VALUES (?, ?, ?, ?, ?)`,
+    ).run(id, userId, JSON.stringify(input), JSON.stringify(plan), createdAt)
+    return { ...plan, id, createdAt }
+  } catch (error) {
+    console.error('[agriculture] plan persistence failed; returning calculation only', error)
+    return { ...plan, createdAt }
+  }
 }
 
 export async function listAgriculturePlans(userId: string, limit = 20): Promise<AgriculturePlan[]> {
-  const rows = await db
-    .query<AgriculturePlanRow>(
-      `SELECT id, input_json, result_json, created_at
-       FROM agriculture_plans
-       WHERE user_id = ?
-       ORDER BY created_at DESC
-       LIMIT ?`,
-    )
-    .all(userId, Math.min(Math.max(limit, 1), 50))
-  return rows.map(parsePlanRow).filter((plan): plan is AgriculturePlan => Boolean(plan))
+  try {
+    await ensureAgriculturePlanTable()
+    const rows = await db
+      .query<AgriculturePlanRow>(
+        `SELECT id, input_json, result_json, created_at
+         FROM agriculture_plans
+         WHERE user_id = ?
+         ORDER BY created_at DESC
+         LIMIT ?`,
+      )
+      .all(userId, Math.min(Math.max(limit, 1), 50))
+    return rows.map(parsePlanRow).filter((plan): plan is AgriculturePlan => Boolean(plan))
+  } catch (error) {
+    console.error('[agriculture] plan list failed', error)
+    return []
+  }
 }
 
 export async function getAgriculturePlan(userId: string, id: string): Promise<AgriculturePlan | null> {
-  const row = await db
-    .query<AgriculturePlanRow>(
-      `SELECT id, input_json, result_json, created_at
-       FROM agriculture_plans
-       WHERE user_id = ? AND id = ?`,
-    )
-    .get(userId, id)
-  return row ? parsePlanRow(row) : null
+  try {
+    await ensureAgriculturePlanTable()
+    const row = await db
+      .query<AgriculturePlanRow>(
+        `SELECT id, input_json, result_json, created_at
+         FROM agriculture_plans
+         WHERE user_id = ? AND id = ?`,
+      )
+      .get(userId, id)
+    return row ? parsePlanRow(row) : null
+  } catch (error) {
+    console.error('[agriculture] plan read failed', error)
+    return null
+  }
 }

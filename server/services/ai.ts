@@ -297,6 +297,7 @@ async function buildSystemPrompt(userId: string, context: ChatContext): Promise<
     'ถ้า check_data_readiness คืน ready=false ห้ามสร้างแผนหรือตอบคำถามหลัก ให้ตอบเพียงคำถามที่จำเป็นเพื่อขอข้อมูลที่ขาด (ใช้ questions จาก tool ไม่เกิน 5 ข้อ) พร้อมบอกว่าขาดอะไรและเพราะอะไรจึงยังวิเคราะห์ไม่ได้',
     'ข้อยกเว้น: ถ้าผู้ใช้ถามเรื่องการวางแผนเพาะปลูก พื้นที่ ทรัพยากร งบสำหรับปลูกพืช หรือควรปลูกอะไร ให้เรียก plan_agriculture ก่อนเสมอ และใช้ตัวเลขจาก tool นี้เท่านั้น',
     'สำหรับงานวางแผนเพาะปลูก ไม่ต้องเรียก check_data_readiness และไม่ต้องปฏิเสธเพียงเพราะไม่มีไฟล์ยอดขายหรือต้นทุนของธุรกิจ ให้ใช้ผลลัพธ์และ assumptions จาก plan_agriculture',
+    'เรียก plan_agriculture ครั้งเดียวต่อคำถาม เว้นแต่ผู้ใช้ขอเปรียบเทียบหลายกรณี และตอบสรุปให้กระชับ',
     'ถ้า plan_agriculture คืน allocations ว่าง ให้แจ้งข้อจำกัดและทางเลือก (ลดพื้นที่/เพิ่มงบ/เปลี่ยนพืช) ตาม warnings ของ tool ห้ามแต่งตัวเลขขึ้นเอง',
     'ห้ามใช้ค่าที่ขาดเป็น 0 หรือสมมติตัวเลขขึ้นมาแทนข้อมูลจริง และต้องแจ้งข้อจำกัดของข้อมูลอย่างตรงไปตรงมา',
   ]
@@ -813,6 +814,11 @@ export async function* streamAnswer(userId: string, context: ChatContext): Async
     .slice(0, 80)
   const sessionId = conversationKey ? `ses_user_${userId}_${conversationKey}` : `ses_user_${userId}`
 
+  const maxOutputTokens = context.maxOutputTokens
+    ?? (context.agentId === AGRICULTURE_AGENT.id
+      ? Math.max(limits.maxOutputTokens, 2400)
+      : limits.maxOutputTokens)
+
   for await (const event of runToolCallingAgent({
     systemPrompt,
     question: context.question,
@@ -820,7 +826,7 @@ export async function* streamAnswer(userId: string, context: ChatContext): Async
     context: toolContext,
     sessionId,
     signal: context.signal,
-    maxOutputTokens: context.maxOutputTokens ?? limits.maxOutputTokens,
+    maxOutputTokens,
     images: context.images,
     allowConsultation: context.allowConsultation !== false,
   })) {
