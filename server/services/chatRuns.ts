@@ -55,6 +55,7 @@ export class ChatRunError extends Error {
 
 const activeControllers = new Map<string, AbortController>()
 const activeRuns = new Set<string>()
+const STALE_RUN_MS = 3 * 60 * 1000
 
 function mapRun(row: ChatRunRow): ChatRun {
   let messages: ChatMessage[] = []
@@ -119,6 +120,37 @@ async function appendMessagesToConversation(userId: string, conversationId: stri
     .run(JSON.stringify(conversation), conversation.updatedAt, userId, conversationId)
 }
 
+function isStaleRun(row: ChatRunRow) {
+  if (row.status !== 'queued' && row.status !== 'running') return false
+  const updated = Date.parse(row.updated_at)
+  return Number.isFinite(updated) && Date.now() - updated > STALE_RUN_MS
+}
+
+async function expireStaleRun(row: ChatRunRow): Promise<ChatRun> {
+  let messages: ChatMessage[] = []
+  try {
+    messages = JSON.parse(row.messages_json) as ChatMessage[]
+  } catch {
+    messages = []
+  }
+  for (const message of messages) {
+    if (message.role !== 'assistant') continue
+    message.streaming = false
+    if (!message.content.trim()) message.content = 'การตอบถูกหยุดก่อนเสร็จ'
+  }
+  const now = nowIso()
+  await updateRun(row.id, 'failed', messages, 'Background run timed out', true)
+  await appendMessagesToConversation(row.user_id, row.conversation_id, messages).catch(() => undefined)
+  return {
+    ...mapRun(row),
+    status: 'failed',
+    messages,
+    error: 'Background run timed out',
+    updatedAt: now,
+    finishedAt: now,
+  }
+}
+
 export async function createChatRun(userId: string, payload: ChatRunPayload): Promise<ChatRun> {
   if (!payload.conversationId || !/^[A-Za-z0-9_-]{1,100}$/.test(payload.conversationId)) {
     throw new ChatRunError('Conversation ID ไม่ถูกต้อง')
@@ -160,11 +192,13 @@ export async function createChatRun(userId: string, payload: ChatRunPayload): Pr
 
 export async function getChatRun(userId: string, id: string): Promise<ChatRun | null> {
   const row = await db.query<ChatRunRow>('SELECT * FROM chat_runs WHERE id = ? AND user_id = ?').get(id, userId)
-  return row ? mapRun(row) : null
+  if (!row) return null
+  if (isStaleRun(row)) return expireStaleRun(row)
+  return mapRun(row)
 }
 
 export async function listActiveChatRuns(userId: string): Promise<ChatRun[]> {
-  const staleBefore = new Date(Date.now() - 10 * 60 * 1000).toISOString()
+  const staleBefore = new Date(Date.now() - STALE_RUN_MS).toISOString()
   const now = nowIso()
   await db
     .query(

@@ -258,13 +258,22 @@ export function startConversationRun(options: StartRunOptions): boolean {
       run.runId = serverRun.id
       if (run.stopRequested && !run.detached) await cancelChatRun(serverRun.id).catch(() => undefined)
       const queuedAt = Date.now()
+      let lastUpdated = ''
+      let lastChangeAt = Date.now()
       while (!run.stopRequested) {
         const state = await getChatRun(serverRun.id)
         applyServerMessages(assistants, state.messages)
         options.onUpdate?.()
+        if (state.updatedAt !== lastUpdated) {
+          lastUpdated = state.updatedAt
+          lastChangeAt = Date.now()
+        }
         if (state.status === 'completed' || state.status === 'failed' || state.status === 'cancelled') break
         if (state.status === 'queued' && Date.now() - queuedAt > 15_000) {
           throw new Error('Background worker ยังไม่เริ่มทำงาน — กรุณาตรวจสอบ CHAT_RUNS binding')
+        }
+        if (Date.now() - lastChangeAt > 3 * 60 * 1000) {
+          throw new Error('งานเบื้องหลังใช้เวลานานเกินไปหรือหยุดกลางทาง กรุณาลองถามอีกครั้ง')
         }
         await wait(900)
       }
@@ -338,11 +347,20 @@ export function resumeConversationRun(options: {
 
   void (async () => {
     try {
+      let lastUpdated = ''
+      let lastChangeAt = Date.now()
       while (!run.stopRequested) {
         const state = await getChatRun(runId)
         applyConversationMessages(conversation, state.messages)
         options.onUpdate?.()
+        if (state.updatedAt !== lastUpdated) {
+          lastUpdated = state.updatedAt
+          lastChangeAt = Date.now()
+        }
         if (state.status === 'completed' || state.status === 'failed' || state.status === 'cancelled') break
+        if (Date.now() - lastChangeAt > 3 * 60 * 1000) {
+          throw new Error('งานเบื้องหลังใช้เวลานานเกินไปหรือหยุดกลางทาง')
+        }
         await wait(900)
       }
     } catch (error) {
@@ -352,7 +370,10 @@ export function resumeConversationRun(options: {
       })
     } finally {
       for (const message of conversation.messages) {
-        if (message.streaming && message.role === 'assistant') message.streaming = false
+        if (message.streaming && message.role === 'assistant') {
+          message.streaming = false
+          if (!message.content.trim()) message.content = 'การตอบถูกหยุดก่อนเสร็จ'
+        }
       }
       updateConversationPreview(conversation)
       await saveConversations(history)
