@@ -977,7 +977,7 @@ function handleRetryAnswer(assistantId: string) {
   void regenerateFromUserIndex(userIndex)
 }
 
-function deleteConversation(conversation: Conversation) {
+async function deleteConversation(conversation: Conversation) {
   stopConversationStream(conversation.id)
   const historyIndex = history.value.findIndex((item) => item.id === conversation.id)
   if (historyIndex >= 0) history.value.splice(historyIndex, 1)
@@ -994,8 +994,8 @@ function deleteConversation(conversation: Conversation) {
       void router.navigate({ to: '/app/assistant', search: { chat: 'new' }, replace: true })
     }
   }
-  saveConversations(history.value)
-  void queryClient.invalidateQueries({ queryKey: ['conversations'] })
+  await saveConversations(history.value)
+  await queryClient.invalidateQueries({ queryKey: ['conversations'] })
   toast.success('ลบแชทแล้ว')
 }
 

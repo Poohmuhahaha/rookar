@@ -339,11 +339,21 @@ describe('ROOKAR API', () => {
   })
 
   it('syncs conversations and agents', async () => {
-    const conversations = await app.request('/api/conversations', { headers: { Cookie: cookie } })
-    const seeded = await conversations.json() as { conversations: unknown[] }
-    expect(seeded.conversations.length).toBeGreaterThan(0)
-    const put = await jsonRequest('/api/conversations', { conversations: seeded.conversations }, 'PUT')
+    const conversation = {
+      id: 'conv_test_sync',
+      title: 'Test conversation',
+      preview: '',
+      updatedAt: new Date().toISOString(),
+      group: 'วันนี้',
+      messages: [],
+    }
+    const put = await jsonRequest('/api/conversations', { conversations: [conversation] }, 'PUT')
     expect(put.status).toBe(200)
+
+    const conversations = await app.request('/api/conversations', { headers: { Cookie: cookie } })
+    const synced = await conversations.json() as { conversations: { id: string }[] }
+    expect(synced.conversations).toHaveLength(1)
+    expect(synced.conversations[0]?.id).toBe(conversation.id)
 
     const agents = await jsonRequest('/api/agents', { agents: [{ id: 'a1', name: 'Test' }] }, 'PUT')
     expect(agents.status).toBe(200)
@@ -436,10 +446,18 @@ describe('ROOKAR API', () => {
   })
 
   it('runs a chat job on the server and can be polled', async () => {
-    const conversations = await app.request('/api/conversations', { headers: { Cookie: cookie } })
-    const list = await conversations.json() as { conversations: { id: string }[] }
-    const conversationId = list.conversations[0]?.id
-    expect(conversationId).toBeTruthy()
+    const conversationId = 'conv_chat_run_test'
+    const put = await jsonRequest('/api/conversations', {
+      conversations: [{
+        id: conversationId,
+        title: 'Chat run test',
+        preview: '',
+        updatedAt: new Date().toISOString(),
+        group: 'วันนี้',
+        messages: [],
+      }],
+    }, 'PUT')
+    expect(put.status).toBe(200)
 
     const start = await app.request('/api/chat/runs', {
       method: 'POST',
