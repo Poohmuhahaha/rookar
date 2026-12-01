@@ -18,6 +18,7 @@ export function pushToast(
   options: { description?: string; tone?: ToastTone; duration?: number } = {},
 ) {
   const id = ++toastId
+  toasts.splice(0, toasts.length)
   toasts.push({
     id,
     title,
