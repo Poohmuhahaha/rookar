@@ -40,12 +40,38 @@ type ActiveRun = {
   runId?: string
   server?: boolean
   detached?: boolean
+  lastActivityAt: number
 }
 
 const activeRuns = reactive(new Map<string, ActiveRun>())
+const ACTIVE_RUN_IDLE_MS = 20_000
 
 export function isConversationStreaming(conversationId?: string | null): boolean {
-  return conversationId ? activeRuns.has(conversationId) : false
+  if (!conversationId) return false
+  const run = activeRuns.get(conversationId)
+  return Boolean(run && Date.now() - run.lastActivityAt <= ACTIVE_RUN_IDLE_MS)
+}
+
+export function releaseStaleConversationRun(
+  conversationId?: string | null,
+  maxIdleMs = ACTIVE_RUN_IDLE_MS,
+): boolean {
+  if (!conversationId) return false
+  const run = activeRuns.get(conversationId)
+  if (!run || Date.now() - run.lastActivityAt <= maxIdleMs) return false
+  run.stopRequested = true
+  run.controller.abort()
+  if (run.runId) void cancelChatRun(run.runId).catch(() => undefined)
+  activeRuns.delete(conversationId)
+  return true
+}
+
+if (typeof window !== 'undefined') {
+  window.setInterval(() => {
+    for (const conversationId of [...activeRuns.keys()]) {
+      releaseStaleConversationRun(conversationId)
+    }
+  }, 5_000)
 }
 
 export function stopConversationStream(conversationId?: string | null): void {
@@ -93,11 +119,12 @@ function assistantFor(agent: AgentProfile, specialist: SpecialistType): ChatMess
 
 function startLegacyConversationRun(options: StartRunOptions): boolean {
   const { conversation, history, agents, question } = options
-  if (activeRuns.has(conversation.id)) return false
+  if (activeRuns.has(conversation.id) && !releaseStaleConversationRun(conversation.id)) return false
 
   const run: ActiveRun = {
     controller: new AbortController(),
     stopRequested: false,
+    lastActivityAt: Date.now(),
   }
   activeRuns.set(conversation.id, run)
 
@@ -132,6 +159,7 @@ function startLegacyConversationRun(options: StartRunOptions): boolean {
             signal: run.controller.signal,
           })) {
             if (run.stopRequested) break
+            run.lastActivityAt = Date.now()
             if (event.type === 'token') {
               assistant.content += event.value ?? ''
               options.onUpdate?.()
@@ -209,12 +237,13 @@ function applyServerMessages(localMessages: ChatMessage[], remoteMessages: ChatM
 
 export function startConversationRun(options: StartRunOptions): boolean {
   const { conversation, history, agents, question } = options
-  if (activeRuns.has(conversation.id)) return false
+  if (activeRuns.has(conversation.id) && !releaseStaleConversationRun(conversation.id)) return false
 
   const run: ActiveRun = {
     controller: new AbortController(),
     stopRequested: false,
     server: true,
+    lastActivityAt: Date.now(),
   }
   activeRuns.set(conversation.id, run)
 
@@ -256,17 +285,32 @@ export function startConversationRun(options: StartRunOptions): boolean {
         conversationId: conversation.id,
       })
       run.runId = serverRun.id
+      run.lastActivityAt = Date.now()
       if (run.stopRequested && !run.detached) await cancelChatRun(serverRun.id).catch(() => undefined)
       const queuedAt = Date.now()
       let lastUpdated = ''
       let lastChangeAt = Date.now()
+      let lastSignature = ''
+      let lastContentChangeAt = Date.now()
       while (!run.stopRequested) {
         const state = await getChatRun(serverRun.id)
+        const signature = state.messages
+          .map((message) => `${message.id}:${message.content.length}:${message.toolEvents?.length ?? 0}`)
+          .join('|')
+        if (signature !== lastSignature) {
+          lastSignature = signature
+          lastContentChangeAt = Date.now()
+          run.lastActivityAt = Date.now()
+        }
         applyServerMessages(assistants, state.messages)
+        if (Date.now() - lastContentChangeAt > 15_000) {
+          for (const assistant of assistants) assistant.streaming = false
+        }
         options.onUpdate?.()
         if (state.updatedAt !== lastUpdated) {
           lastUpdated = state.updatedAt
           lastChangeAt = Date.now()
+          run.lastActivityAt = Date.now()
         }
         if (state.status === 'completed' || state.status === 'failed' || state.status === 'cancelled') break
         if (state.status === 'queued' && Date.now() - queuedAt > 15_000) {
@@ -336,12 +380,13 @@ export function resumeConversationRun(options: {
   onDone?: () => void
 }): boolean {
   const { conversation, history, runId } = options
-  if (activeRuns.has(conversation.id)) return false
+  if (activeRuns.has(conversation.id) && !releaseStaleConversationRun(conversation.id)) return false
   const run: ActiveRun = {
     controller: new AbortController(),
     stopRequested: false,
     runId,
     server: true,
+    lastActivityAt: Date.now(),
   }
   activeRuns.set(conversation.id, run)
 
@@ -349,13 +394,29 @@ export function resumeConversationRun(options: {
     try {
       let lastUpdated = ''
       let lastChangeAt = Date.now()
+      let lastSignature = ''
+      let lastContentChangeAt = Date.now()
       while (!run.stopRequested) {
         const state = await getChatRun(runId)
+        const signature = state.messages
+          .map((message) => `${message.id}:${message.content.length}:${message.toolEvents?.length ?? 0}`)
+          .join('|')
+        if (signature !== lastSignature) {
+          lastSignature = signature
+          lastContentChangeAt = Date.now()
+          run.lastActivityAt = Date.now()
+        }
         applyConversationMessages(conversation, state.messages)
+        if (Date.now() - lastContentChangeAt > 15_000) {
+          for (const message of conversation.messages) {
+            if (message.role === 'assistant') message.streaming = false
+          }
+        }
         options.onUpdate?.()
         if (state.updatedAt !== lastUpdated) {
           lastUpdated = state.updatedAt
           lastChangeAt = Date.now()
+          run.lastActivityAt = Date.now()
         }
         if (state.status === 'completed' || state.status === 'failed' || state.status === 'cancelled') break
         if (Date.now() - lastChangeAt > 3 * 60 * 1000) {

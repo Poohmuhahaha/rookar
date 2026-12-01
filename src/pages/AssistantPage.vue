@@ -51,7 +51,7 @@ import { getIndustryProfile } from '@/lib/industries'
 import { industryFocus } from '@/lib/industryFocus'
 import { locale } from '@/lib/i18n'
 import { createConversation, getConversations, getSession, listSources, planChatReply, saveConversations } from '@/lib/mockApi'
-import { detachAllConversationRuns, isConversationStreaming, resumeConversationRun, startConversationRun, stopConversationStream } from '@/lib/chatRuntime'
+import { detachAllConversationRuns, isConversationStreaming, releaseStaleConversationRun, resumeConversationRun, startConversationRun, stopConversationStream } from '@/lib/chatRuntime'
 import { listActiveChatRuns } from '@/lib/chatRuns'
 import { formatNumber, timeAgo } from '@/lib/format'
 import { markdownToPlainText } from '@/lib/markdown'
@@ -792,7 +792,8 @@ async function send(rawQuestion: string) {
   const question = rawQuestion.trim() || (
     hasImages ? 'ช่วยวิเคราะห์รูปที่แนบให้หน่อย' : attachment ? 'ช่วยวิเคราะห์ไฟล์นี้ให้หน่อย' : ''
   )
-  if (!question || isStreaming.value || isPlanning.value) return
+  const releasedStaleRun = activeId.value ? releaseStaleConversationRun(activeId.value) : false
+  if (!question || (isStreaming.value && !releasedStaleRun) || isPlanning.value) return
 
   let attachmentPayload: { name: string; content: string } | null = null
   if (attachment) {
@@ -991,6 +992,8 @@ async function deleteConversation(conversation: Conversation) {
       selectConversation(next)
       void router.navigate({ to: '/app/assistant', search: { chat: next.id }, replace: true })
     } else {
+      ignoreNextChatReset = true
+      startNewChat(false)
       void router.navigate({ to: '/app/assistant', search: { chat: 'new' }, replace: true })
     }
   }

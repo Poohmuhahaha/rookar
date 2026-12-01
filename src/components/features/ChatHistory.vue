@@ -163,7 +163,7 @@ function plainPreview(conversation: Conversation) {
 
               <span class="mt-2.5 flex justify-end">
                 <span
-                  v-if="isConversationStreaming(conversation.id)"
+                  v-if="isConversationStreaming(conversation.id) && conversation.messages.some((message) => message.streaming)"
                   class="inline-flex items-center gap-1.5 text-[11px] font-medium text-amber-600"
                 >
                   <span class="h-1.5 w-1.5 animate-pulse rounded-full bg-amber-500" />
