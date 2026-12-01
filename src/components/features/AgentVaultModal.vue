@@ -327,6 +327,7 @@ const categories = [
   { id: 'strategy', label: 'กลยุทธ์' },
   { id: 'operations', label: 'จัดการ' },
   { id: 'marketing', label: 'โซเชียล' },
+  { id: 'agriculture', label: 'เกษตร' },
 ]
 
 const activeAgents = computed(() => agentsList.value.filter((a) => a.enabled))

@@ -12,6 +12,7 @@ import { sourceRoutes } from './routes/sources'
 import { importRoutes } from './routes/imports'
 import { dashboardRoutes } from './routes/dashboard'
 import { macroRoutes } from './routes/macro'
+import { agricultureRoutes } from './routes/agriculture'
 import { conversationRoutes } from './routes/conversations'
 import { agentRoutes } from './routes/agents'
 import { meRoutes } from './routes/me'
@@ -35,6 +36,7 @@ app.use('/api/conversations', bodyLimit({ maxSize: 1024 * 1024, onError: tooLarg
 app.use('/api/agents', bodyLimit({ maxSize: 1024 * 1024, onError: tooLarge }))
 app.use('/api/agents/*/files', bodyLimit({ maxSize: 2 * 1024 * 1024, onError: tooLarge }))
 app.use('/api/business', bodyLimit({ maxSize: 64 * 1024, onError: tooLarge }))
+app.use('/api/agriculture', bodyLimit({ maxSize: 64 * 1024, onError: tooLarge }))
 app.use('/api/me', bodyLimit({ maxSize: 64 * 1024, onError: tooLarge }))
 app.use('/api/imports/preview', bodyLimit({ maxSize: 12 * 1024 * 1024, onError: tooLarge }))
 app.use('/api/media', bodyLimit({ maxSize: 10 * 1024 * 1024, onError: tooLarge }))
@@ -109,6 +111,7 @@ app.route('/api/sources', sourceRoutes)
 app.route('/api/imports', importRoutes)
 app.route('/api/dashboard', dashboardRoutes)
 app.route('/api/macro', macroRoutes)
+app.route('/api/agriculture', agricultureRoutes)
 app.route('/api/conversations', conversationRoutes)
 app.route('/api/agents', agentRoutes)
 app.route('/api/me', meRoutes)

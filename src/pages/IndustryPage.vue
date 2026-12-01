@@ -84,9 +84,21 @@ function askPlantingPlan() {
     `ช่วงปลูก ${seasonLabel}`,
   ].filter(Boolean)
 
+  const toolInput = {
+    areaRai: Number(area) || undefined,
+    budgetThb: Number(budget) || undefined,
+    laborWorkers: Number(labor) || undefined,
+    water: planForm.water,
+    season: planForm.season,
+    province: location || undefined,
+  }
+
   const prompt = [
     'ช่วยวางแผนการเพาะปลูกให้ทำกำไรจากทรัพยากรที่มี:',
     ...details.map((detail) => `- ${detail}`),
+    '',
+    'ข้อมูลสำหรับเรียก tool plan_agriculture:',
+    JSON.stringify(toolInput, null, 2),
     '',
     'วิเคราะห์ว่าควรปลูกพืชอะไรหรือปลูกแบบใด ต้นทุนต่อไร่ ผลผลิตต่อไร่ ราคาขายหรือราคาส่งออก กำไรที่คาดหวัง และความเสี่ยง เช่น น้ำท่วมหรือราคาตกต่ำ พร้อมแผนลงมือ 30/60/90 วัน',
   ].join('\n')
@@ -210,13 +222,13 @@ async function selectIndustry(industryId: IndustryId) {
 }
 
 function askPrompt(prompt: string) {
-  router.navigate({ to: '/app/assistant', search: { prompt } })
+  router.navigate({ to: '/app/assistant', search: { prompt, agent: 'agri-official' } })
 }
 
 function askIndustry() {
   router.navigate({
     to: '/app/assistant',
-    search: { prompt: `วิเคราะห์ภาพรวมและโอกาสของอุตสาหกรรม${selectedProfile.value.label}` },
+    search: { prompt: `วิเคราะห์ภาพรวมและโอกาสของอุตสาหกรรม${selectedProfile.value.label}`, agent: 'agri-official' },
   })
 }
 </script>

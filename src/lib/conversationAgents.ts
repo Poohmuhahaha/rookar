@@ -38,6 +38,7 @@ export function specialistForAgent(agent?: AgentProfile | null): SpecialistType 
       return 'strategy'
     case 'operations':
     case 'community':
+    case 'agriculture':
       return 'planning'
     default:
       return 'general'

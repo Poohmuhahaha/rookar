@@ -292,7 +292,7 @@ export const DATA_TYPES: Record<
 }
 
 export type AgentPersonality = 'professional' | 'roast' | 'analytical' | 'creative' | 'direct'
-export type AgentCategory = 'finance' | 'market' | 'strategy' | 'operations' | 'marketing' | 'community'
+export type AgentCategory = 'finance' | 'market' | 'strategy' | 'operations' | 'marketing' | 'community' | 'agriculture'
 export type ChatScope = 'all' | 'specific'
 
 export interface AgentBenchmarkScore {
@@ -476,4 +476,79 @@ export interface ChatRun {
   createdAt: string
   updatedAt: string
   finishedAt?: string | null
+}
+
+export type AgricultureWaterLevel = 'sufficient' | 'seasonal' | 'limited'
+export type AgricultureSeason = 'now' | 'rainy' | 'dry' | 'flexible'
+export type AgricultureWaterNeed = 'low' | 'medium' | 'high'
+export type AgricultureRiskLevel = 'low' | 'medium' | 'high'
+
+export interface AgriculturePlanInput {
+  areaRai: number
+  budgetThb?: number
+  laborWorkers?: number
+  water: AgricultureWaterLevel
+  season: AgricultureSeason
+  province?: string
+  targetCrop?: string
+}
+
+export interface AgricultureCrop {
+  id: string
+  name: string
+  nameEn: string
+  category: string
+  cycleDays: number
+  costPerRai: number
+  yieldPerRai: number
+  pricePerKg: number
+  priceRange: [number, number]
+  laborPerRai: number
+  waterNeed: AgricultureWaterNeed
+  riskLevel: AgricultureRiskLevel
+  maxShare: number
+  seasons: AgricultureSeason[]
+  source: string
+  note?: string
+}
+
+export interface AgriculturePlanAllocation {
+  cropId: string
+  cropName: string
+  cropNameEn: string
+  areaRai: number
+  cost: number
+  yieldKg: number
+  revenue: number
+  profit: number
+  breakEvenPrice: number
+  riskLevel: AgricultureRiskLevel
+}
+
+export interface AgriculturePlanTotals {
+  areaUsed: number
+  areaUnused: number
+  cost: number
+  revenue: number
+  profit: number
+  margin: number
+  breakEvenPrice: number | null
+}
+
+export interface AgriculturePlanSource {
+  name: string
+  url?: string
+  note?: string
+}
+
+export interface AgriculturePlan {
+  id?: string
+  input: AgriculturePlanInput
+  allocations: AgriculturePlanAllocation[]
+  totals: AgriculturePlanTotals
+  constraints: string[]
+  assumptions: string[]
+  warnings: string[]
+  sources: AgriculturePlanSource[]
+  createdAt?: string
 }

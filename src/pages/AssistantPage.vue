@@ -20,6 +20,7 @@ import {
   ShieldCheck,
   SlidersHorizontal,
   Sparkles,
+  Sprout,
   Target,
   TrendingUp,
   Wallet,
@@ -172,6 +173,11 @@ const specialistRoles = [
   { id: 'strategy' as const, label: 'กลยุทธ์ & ราคา', icon: Target, desc: 'ตั้งราคา แข่งขันในตลาด และรักษา Margin' },
   { id: 'planning' as const, label: 'แผนธุรกิจ (Planning)', icon: Rocket, desc: 'จัดทำ Action Plan ปฏิบัติการ 30 วัน' },
 ]
+
+const activeSpecialistMeta = computed(() => {
+  if (activeAgent.value?.id === 'agri-official') return { icon: Sprout, label: 'เกษตรกรรม' }
+  return specialistRoles.find((role) => role.id === activeSpecialist.value) ?? null
+})
 
 function roleForAgent(agent: AgentProfile | null | undefined): SpecialistType {
   return specialistForAgent(agent)
@@ -383,6 +389,14 @@ function startWithPrompt(prompt: string, preferredAgentId?: string | null) {
 const quickPrompts = computed(() => {
   if (!activeSpecialist.value) return []
   const profile = industryProfile
+  if (activeAgent.value?.id === 'agri-official') {
+    return [
+      'มีพื้นที่ 25 ไร่ งบ 150,000 บาท ควรปลูกอะไรให้กำไร',
+      'ช่วยจัดสรรพื้นที่ปลูกพืชหลายชนิดให้สมดุลความเสี่ยง',
+      'พื้นที่เพาะปลูกเสี่ยงน้ำท่วมแค่ไหน และควรเตรียมตัวอย่างไร',
+      'ราคาส่งออกกระเจี๊ยบเป็นอย่างไร',
+    ]
+  }
   if (activeSpecialist.value === 'finance') {
     return [
       `ต้นทุนหลักของ${profile.shortLabel}`,
@@ -1231,10 +1245,10 @@ async function copyMessage(text: string) {
     >
       <div class="mx-auto w-full max-w-3xl">
         <!-- Quick Prompts from Active Specialist Role -->
-        <div v-if="activeSpecialist" class="mb-2 flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
+        <div v-if="activeSpecialistMeta" class="mb-2 flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
           <span class="shrink-0 text-[11px] font-semibold text-muted flex items-center gap-1 mr-1">
-            <component :is="specialistRoles.find(r => r.id === activeSpecialist)?.icon" class="h-3 w-3" />
-            {{ specialistRoles.find(r => r.id === activeSpecialist)?.label }}:
+            <component :is="activeSpecialistMeta.icon" class="h-3 w-3" />
+            {{ activeSpecialistMeta.label }}:
           </span>
           <button
             v-for="qp in quickPrompts"

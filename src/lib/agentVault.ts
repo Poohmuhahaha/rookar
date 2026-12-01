@@ -1,6 +1,7 @@
 import { ref } from 'vue'
 import type { AgentProfile, AgentExpertiseLogic } from '@/types'
 import { apiFetch } from './api/client'
+import { AGRICULTURE_AGENT } from './agricultureAgent'
 
 const VAULT_STORAGE_KEY = 'rookar.agents.vault'
 
@@ -87,6 +88,7 @@ export const DEFAULT_AGENTS: AgentProfile[] = [
       },
     },
   },
+  AGRICULTURE_AGENT,
   {
     id: 'pricing-strategist',
     name: 'กวิน (Pricing Strategist)',
@@ -350,6 +352,16 @@ function normalizeAgents(items: AgentProfile[]): AgentProfile[] {
   })
 }
 
+const AGRI_AGENT_SEED_KEY = 'rookar.agents.agri-seeded'
+
+function mergeAgricultureAgent(items: AgentProfile[]): { items: AgentProfile[]; added: boolean } {
+  if (typeof localStorage === 'undefined') return { items, added: false }
+  if (localStorage.getItem(AGRI_AGENT_SEED_KEY) === '1') return { items, added: false }
+  localStorage.setItem(AGRI_AGENT_SEED_KEY, '1')
+  if (items.some((agent) => agent.id === AGRICULTURE_AGENT.id)) return { items, added: false }
+  return { items: [...items, AGRICULTURE_AGENT], added: true }
+}
+
 function localAgents(): AgentProfile[] | null {
   if (typeof window === 'undefined') return null
   try {
@@ -388,15 +400,19 @@ export async function hydrateAgents() {
   try {
     const data = await apiFetch<{ agents: AgentProfile[] | null }>('/agents')
     if (data.agents?.length) {
-      agentsList.value = normalizeAgents(data.agents)
+      const merged = mergeAgricultureAgent(data.agents)
+      agentsList.value = normalizeAgents(merged.items)
       localStorage.setItem(VAULT_STORAGE_KEY, JSON.stringify(agentsList.value))
+      if (merged.added) await persistAgents()
     } else {
       const local = localAgents()
-      agentsList.value = local?.length ? local : [...DEFAULT_AGENTS]
+      const merged = mergeAgricultureAgent(local?.length ? local : [...DEFAULT_AGENTS])
+      agentsList.value = merged.items
       await persistAgents()
     }
   } catch {
-    agentsList.value = localAgents() ?? [...DEFAULT_AGENTS]
+    const local = localAgents() ?? [...DEFAULT_AGENTS]
+    agentsList.value = mergeAgricultureAgent(local).items
   }
   await ensureAgentAvatars()
 }

@@ -2,6 +2,7 @@ import { z } from 'zod'
 import { getBusiness } from '../auth'
 import { db } from '../db'
 import { getDashboard } from '../services/dashboard'
+import { agriculturePlanInputSchema, createAgriculturePlan } from '../services/agriculturePlanner'
 import { getIndustryEconomics } from '../services/industryEconomics'
 import { getMacroBenchmark } from '../services/macro'
 import { getSource, industryWithData, listSources } from '../services/sources'
@@ -353,6 +354,53 @@ export const AGENT_TOOLS: AgentTool[] = [
         }
       } catch (error) {
         return errorResult(error instanceof Error ? error.message : 'ดึงข้อมูลเศรษฐกิจอุตสาหกรรมไม่สำเร็จ')
+      }
+    },
+  },
+  {
+    name: 'plan_agriculture',
+    label: 'วางแผนการเพาะปลูก',
+    description: 'คำนวณแผนปลูกพืชจากพื้นที่ งบลงทุน แรงงาน แหล่งน้ำ และฤดูปลูก พร้อมต้นทุน ผลผลิต รายได้ กำไร ความเสี่ยง และข้อจำกัด',
+    parameters: {
+      type: 'object',
+      properties: {
+        areaRai: { type: 'number', description: 'พื้นที่เพาะปลูก (ไร่)' },
+        budgetThb: { type: 'number', description: 'งบลงทุน (บาท)' },
+        laborWorkers: { type: 'number', description: 'จำนวนแรงงาน (คน)' },
+        water: {
+          type: 'string',
+          enum: ['sufficient', 'seasonal', 'limited'],
+          description: 'ความเพียงพอของแหล่งน้ำ',
+        },
+        season: {
+          type: 'string',
+          enum: ['now', 'rainy', 'dry', 'flexible'],
+          description: 'ช่วงปลูกที่ต้องการ',
+        },
+        province: { type: 'string', description: 'จังหวัดหรือทำเลที่ปลูก' },
+        targetCrop: { type: 'string', description: 'พืชที่สนใจ (ถ้ามี)' },
+      },
+      required: ['areaRai'],
+      additionalProperties: false,
+    },
+    async execute(args, context) {
+      const parsed = agriculturePlanInputSchema.safeParse(args)
+      if (!parsed.success) return errorResult('พารามิเตอร์ของ plan_agriculture ไม่ถูกต้อง')
+      const plan = await createAgriculturePlan(context.userId, parsed.data)
+      const top = plan.allocations[0]
+      const summary = top
+        ? `แนะนำ ${top.cropName} ${top.areaRai} ไร่ · กำไรคาดการณ์ ${plan.totals.profit.toLocaleString('th-TH')} บาท · margin ${plan.totals.margin}%`
+        : plan.warnings[0] ?? 'ยังคำนวณแผนปลูกไม่ได้'
+      return {
+        summary,
+        data: plan,
+        citations: plan.sources.slice(0, 3).map((source, index) => ({
+          id: `cit_agri_${index}`,
+          title: source.name,
+          period: 'ข้อมูลอ้างอิง',
+          value: 'แผนปลูก',
+          source: source.name,
+        })),
       }
     },
   },

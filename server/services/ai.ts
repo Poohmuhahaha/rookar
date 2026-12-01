@@ -1,4 +1,5 @@
 import { formatCurrency, formatPercent } from '../../src/lib/format'
+import { AGRICULTURE_AGENT } from '../../src/lib/agricultureAgent'
 import type { AgentProfile, AiStreamEvent, Citation, DashboardSummary, SpecialistType } from '../../src/types'
 import { getBusiness } from '../auth'
 import { db } from '../db'
@@ -125,29 +126,36 @@ function specialistLabel(role: SpecialistType) {
   return labels[role]
 }
 
+function withAgricultureAgent(agents: AgentProfile[], ids?: string[]): AgentProfile[] {
+  if (agents.some((agent) => agent.id === AGRICULTURE_AGENT.id)) return agents
+  if (ids && !ids.includes(AGRICULTURE_AGENT.id)) return agents
+  return [...agents, AGRICULTURE_AGENT]
+}
+
 async function loadAgents(userId: string, ids: string[]): Promise<AgentProfile[]> {
   if (ids.length === 0) return []
   const row = await db.query<{ data_json: string }>('SELECT data_json FROM user_agents WHERE user_id = ?').get(userId)
-  if (!row) return []
+  if (!row) return ids.includes(AGRICULTURE_AGENT.id) ? [AGRICULTURE_AGENT] : []
   try {
     const agents = JSON.parse(row.data_json) as AgentProfile[]
-    return agents
-      .filter((agent) => ids.includes(agent.id) && agent.enabled !== false)
-      .slice(0, 6)
+    return withAgricultureAgent(
+      agents.filter((agent) => ids.includes(agent.id) && agent.enabled !== false),
+      ids,
+    ).slice(0, 6)
   } catch {
-    return []
+    return ids.includes(AGRICULTURE_AGENT.id) ? [AGRICULTURE_AGENT] : []
   }
 }
 
 async function loadEnabledAgents(userId: string): Promise<AgentProfile[]> {
   const row = await db.query<{ data_json: string }>('SELECT data_json FROM user_agents WHERE user_id = ?').get(userId)
-  if (!row) return []
+  if (!row) return [AGRICULTURE_AGENT]
   try {
-    return (JSON.parse(row.data_json) as AgentProfile[])
-      .filter((agent) => agent.enabled !== false)
-      .slice(0, 12)
+    return withAgricultureAgent(
+      (JSON.parse(row.data_json) as AgentProfile[]).filter((agent) => agent.enabled !== false),
+    ).slice(0, 12)
   } catch {
-    return []
+    return [AGRICULTURE_AGENT]
   }
 }
 
@@ -162,6 +170,7 @@ function specialistForAgentCategory(category?: AgentProfile['category']): Specia
       return 'strategy'
     case 'operations':
     case 'community':
+    case 'agriculture':
       return 'planning'
     default:
       return 'general'
@@ -283,9 +292,12 @@ async function buildSystemPrompt(userId: string, context: ChatContext): Promise<
     'ใช้ข้อมูลที่ให้ด้านล่างเป็นหลัก ห้ามแต่งตัวเลขขึ้นเอง หากข้อมูลไม่พอให้บอกตรง ๆ ว่าไม่มีข้อมูลส่วนนั้น',
     'ตอบกระชับ เป็นข้อ ๆ ใส่ตัวเลขที่เกี่ยวข้อง และปิดท้ายด้วยขั้นตอนที่ทำต่อได้จริง',
     'หากเป็นการคาดการณ์หรือประมาณการ ต้องระบุว่าเป็นการประมาณ ไม่ใช่การรับประกันผลลัพธ์',
-    'คุณมี tools สำหรับดึงข้อมูลจริงจากระบบ (สรุปธุรกิจ, ไฟล์ข้อมูล, เศรษฐกิจมหภาค, เศรษฐกิจอุตสาหกรรม, การเปรียบเทียบ, ตรวจความพร้อมของข้อมูล) ให้เรียก tool ทุกครั้งที่ต้องใช้ตัวเลขหรือข้อมูลล่าสุด ห้ามเดาตัวเลขเอง',
-    'ก่อนตอบคำถามเชิงวางแผนธุรกิจ การตั้งราคา เมนู กลยุทธ์ หรือการวิเคราะห์ต้นทุน ให้เรียก check_data_readiness ก่อนเสมอ โดยเลือก task ให้ตรง (pricing, cost_analysis, market_analysis, cashflow)',
+    'คุณมี tools สำหรับดึงข้อมูลจริงจากระบบ (สรุปธุรกิจ, ไฟล์ข้อมูล, เศรษฐกิจมหภาค, เศรษฐกิจอุตสาหกรรม, การเปรียบเทียบ, ตรวจความพร้อมของข้อมูล, วางแผนการเพาะปลูก) ให้เรียก tool ทุกครั้งที่ต้องใช้ตัวเลขหรือข้อมูลล่าสุด ห้ามเดาตัวเลขเอง',
+    'ก่อนตอบคำถามเชิงวางแผนธุรกิจ การตั้งราคา เมนู กลยุทธ์ หรือการวิเคราะห์ต้นทุน ให้เรียก check_data_readiness ก่อนเสมอ โดยเลือก task ให้ตรง (pricing, cost_analysis, market_analysis, cashflow) ยกเว้นการวางแผนเพาะปลูกที่ให้ใช้ plan_agriculture',
     'ถ้า check_data_readiness คืน ready=false ห้ามสร้างแผนหรือตอบคำถามหลัก ให้ตอบเพียงคำถามที่จำเป็นเพื่อขอข้อมูลที่ขาด (ใช้ questions จาก tool ไม่เกิน 5 ข้อ) พร้อมบอกว่าขาดอะไรและเพราะอะไรจึงยังวิเคราะห์ไม่ได้',
+    'ข้อยกเว้น: ถ้าผู้ใช้ถามเรื่องการวางแผนเพาะปลูก พื้นที่ ทรัพยากร งบสำหรับปลูกพืช หรือควรปลูกอะไร ให้เรียก plan_agriculture ก่อนเสมอ และใช้ตัวเลขจาก tool นี้เท่านั้น',
+    'สำหรับงานวางแผนเพาะปลูก ไม่ต้องเรียก check_data_readiness และไม่ต้องปฏิเสธเพียงเพราะไม่มีไฟล์ยอดขายหรือต้นทุนของธุรกิจ ให้ใช้ผลลัพธ์และ assumptions จาก plan_agriculture',
+    'ถ้า plan_agriculture คืน allocations ว่าง ให้แจ้งข้อจำกัดและทางเลือก (ลดพื้นที่/เพิ่มงบ/เปลี่ยนพืช) ตาม warnings ของ tool ห้ามแต่งตัวเลขขึ้นเอง',
     'ห้ามใช้ค่าที่ขาดเป็น 0 หรือสมมติตัวเลขขึ้นมาแทนข้อมูลจริง และต้องแจ้งข้อจำกัดของข้อมูลอย่างตรงไปตรงมา',
   ]
 

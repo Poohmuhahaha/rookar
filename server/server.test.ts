@@ -93,6 +93,46 @@ describe('ROOKAR API', () => {
     expect(dashboard.dashboard).toBeNull()
   })
 
+  it('creates agriculture plans and handles insufficient budgets', async () => {
+    const response = await jsonRequest('/api/agriculture/plans', {
+      areaRai: 20,
+      budgetThb: 500_000,
+      laborWorkers: 5,
+      water: 'sufficient',
+      season: 'now',
+      province: 'สระแก้ว',
+    })
+    expect(response.status).toBe(201)
+    const data = await response.json() as {
+      plan: {
+        id: string
+        allocations: { cropId: string; areaRai: number; profit: number }[]
+        totals: { areaUsed: number; cost: number; profit: number }
+        warnings: string[]
+      }
+    }
+    expect(data.plan.id).toBeTruthy()
+    expect(data.plan.allocations.length).toBeGreaterThan(0)
+    expect(data.plan.totals.areaUsed).toBeLessThanOrEqual(20)
+    expect(data.plan.totals.cost).toBeLessThanOrEqual(500_000)
+
+    const lowBudget = await jsonRequest('/api/agriculture/plans', {
+      areaRai: 20,
+      budgetThb: 1_000,
+      laborWorkers: 5,
+      water: 'sufficient',
+      season: 'now',
+    })
+    expect(lowBudget.status).toBe(201)
+    const lowData = await lowBudget.json() as { plan: { allocations: unknown[]; warnings: string[] } }
+    expect(lowData.plan.allocations).toHaveLength(0)
+    expect(lowData.plan.warnings.length).toBeGreaterThan(0)
+
+    const list = await app.request('/api/agriculture/plans', { headers: { Cookie: cookie } })
+    const listData = await list.json() as { plans: { id: string }[] }
+    expect(listData.plans.some((plan) => plan.id === data.plan.id)).toBe(true)
+  })
+
   it('uploads an avatar to the media store and sets it on the session', async () => {
     const pngBase64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Y9Z2Z8AAAAASUVORK5CYII='
     const png = Uint8Array.from(atob(pngBase64), (char) => char.charCodeAt(0))

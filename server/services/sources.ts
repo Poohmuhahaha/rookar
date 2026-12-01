@@ -84,20 +84,14 @@ export async function industryForUser(userId: string, requested?: string | null)
 }
 
 export async function industryWithData(userId: string, requested?: string | null): Promise<IndustryId> {
-  const requestedId = requested ? normalizeIndustryId(requested) : null
-  if (requestedId) {
-    const hasRequested = await db
-      .query('SELECT 1 AS ok FROM data_sources WHERE user_id = ? AND is_demo = 0 AND industry_id = ? LIMIT 1')
-      .get(userId, requestedId)
-    if (hasRequested) return requestedId
-  }
+  if (requested) return normalizeIndustryId(requested)
   const latest = await db
     .query<{ industry_id: string }>(
       "SELECT industry_id FROM data_sources WHERE user_id = ? AND is_demo = 0 AND industry_id IS NOT NULL ORDER BY updated_at DESC LIMIT 1",
     )
     .get(userId)
   if (latest?.industry_id) return normalizeIndustryId(latest.industry_id)
-  return industryForUser(userId, requested)
+  return industryForUser(userId)
 }
 
 export async function profileForUser(userId: string, requested?: string | null) {
