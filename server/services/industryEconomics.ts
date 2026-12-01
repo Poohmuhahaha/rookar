@@ -20,6 +20,52 @@ type IndicatorConfig = {
 }
 
 const CONFIG: Record<IndustryId, IndicatorConfig[]> = {
+  agriculture: [
+    {
+      key: 'agricultureValue',
+      label: 'มูลค่าเพิ่มภาคเกษตร',
+      labelEn: 'Agriculture value added',
+      note: 'สัดส่วนต่อ GDP',
+      noteEn: 'share of GDP',
+      useCase: 'ใช้วัดขนาดและความสำคัญของภาคเกษตรต่อเศรษฐกิจ',
+      useCaseEn: 'Measures the size and importance of agriculture to the economy.',
+      code: 'NV.AGR.TOTL.ZS',
+      unit: 'percent',
+    },
+    {
+      key: 'agriculturalLand',
+      label: 'พื้นที่เกษตรกรรม',
+      labelEn: 'Agricultural land',
+      note: 'สัดส่วนของพื้นที่ประเทศ',
+      noteEn: 'share of land area',
+      useCase: 'ใช้ประเมินฐานพื้นที่เพาะปลูกและกำลังการผลิต',
+      useCaseEn: 'Estimates the growing-area base and production capacity.',
+      code: 'AG.LND.AGRI.ZS',
+      unit: 'percent',
+    },
+    {
+      key: 'ruralPopulation',
+      label: 'ประชากรในชนบท',
+      labelEn: 'Rural population',
+      note: 'สัดส่วนประชากร',
+      noteEn: 'share of population',
+      useCase: 'สะท้อนฐานแรงงานและตลาดในพื้นที่เพาะปลูก',
+      useCaseEn: 'Signals labor base and local markets around growing areas.',
+      code: 'SP.RUR.TOTL.ZS',
+      unit: 'percent',
+    },
+    {
+      key: 'agricultureEmployment',
+      label: 'การจ้างงานภาคเกษตร',
+      labelEn: 'Employment in agriculture',
+      note: 'สัดส่วนของการจ้างงานรวม',
+      noteEn: 'share of total employment',
+      useCase: 'ใช้วัดแรงงานภาคเกษตรและความเสี่ยงด้านแรงงาน',
+      useCaseEn: 'Measures agricultural labor and workforce risk.',
+      code: 'SL.AGR.EMPL.ZS',
+      unit: 'percent',
+    },
+  ],
   fnb: [
     {
       key: 'consumption',

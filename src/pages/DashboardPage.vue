@@ -2,7 +2,7 @@
 import { computed, ref, type Component } from 'vue'
 import { useRouter } from '@tanstack/vue-router'
 import { useQuery, useQueryClient } from '@tanstack/vue-query'
-import { ArrowRight, ChevronDown, CircleAlert, Coffee, Database, FileSpreadsheet, Fuel, HeartPulse, Layers, Loader2, Plus, ShieldCheck, Sparkles, Truck, Upload, Zap } from '@lucide/vue'
+import { ArrowRight, ChevronDown, CircleAlert, Coffee, Database, FileSpreadsheet, Fuel, HeartPulse, Layers, Loader2, Lock, Plus, ShieldCheck, Sparkles, Sprout, Truck, Upload, Zap } from '@lucide/vue'
 import {
   DropdownMenuContent,
   DropdownMenuItem,
@@ -21,7 +21,7 @@ import CostDonut from '@/components/charts/CostDonut.vue'
 import ScenarioBuilderModal from '@/components/features/ScenarioBuilderModal.vue'
 import { getDashboard, getSession, listSources } from '@/lib/mockApi'
 import { getMacroBenchmark } from '@/lib/macroApi'
-import { FOCUS_INDUSTRIES, getIndustryProfile, type IndustryId } from '@/lib/industries'
+import { FOCUS_INDUSTRIES, getIndustryProfile, isIndustryLocked, type IndustryId } from '@/lib/industries'
 import { industryFocus, setIndustryFocus } from '@/lib/industryFocus'
 import { locale } from '@/lib/i18n'
 import { formatMacroPeriod } from '@/lib/macroFormat'
@@ -50,6 +50,7 @@ const scopeLabel = computed(() => (allScope.value ? 'ทุกอุตสาห
 const scopeIcon = computed(() => (allScope.value ? Layers : industryIcons[selectedIndustry.value as IndustryId]))
 
 const industryIcons: Record<IndustryId, Component> = {
+  agriculture: Sprout,
   logistics: Truck,
   'energy-fuel': Fuel,
   ev: Zap,
@@ -93,6 +94,7 @@ const activeSources = computed(() =>
 const totalRows = computed(() => activeSources.value.reduce((sum, source) => sum + source.rowCount, 0))
 
 function selectIndustry(industryId: IndustryId | 'all') {
+  if (industryId !== 'all' && isIndustryLocked(industryId)) return
   if (selectedIndustry.value === industryId) return
   selectedIndustry.value = industryId
   if (industryId !== 'all') setIndustryFocus(industryId)
@@ -174,15 +176,26 @@ function openInsight() {
             <DropdownMenuItem
               v-for="industry in FOCUS_INDUSTRIES"
               :key="industry.id"
+              :disabled="isIndustryLocked(industry.id)"
               :class="[
-                'flex cursor-pointer select-none items-center gap-2 rounded-xl px-3 py-2.5 text-[12px] font-medium text-ink outline-none transition data-[highlighted]:bg-neutral-100',
+                'flex select-none items-center gap-2 rounded-xl px-3 py-2.5 text-[12px] font-medium outline-none transition',
+                isIndustryLocked(industry.id)
+                  ? 'cursor-not-allowed text-muted'
+                  : 'cursor-pointer text-ink data-[highlighted]:bg-neutral-100',
                 industry.id === selectedIndustry && 'bg-surface',
               ]"
               @select="selectIndustry(industry.id)"
             >
               <component :is="industryIcons[industry.id]" class="h-4 w-4 text-muted" aria-hidden="true" />
               <span class="flex-1">{{ industry.label }}</span>
-              <span v-if="industry.id === selectedIndustry" class="text-[10px] font-semibold text-muted">
+              <span
+                v-if="isIndustryLocked(industry.id)"
+                class="inline-flex items-center gap-1 rounded-full bg-black/[0.06] px-1.5 py-0.5 text-[9px] font-semibold text-muted"
+              >
+                <Lock class="h-2.5 w-2.5" aria-hidden="true" />
+                ล็อก
+              </span>
+              <span v-else-if="industry.id === selectedIndustry" class="text-[10px] font-semibold text-muted">
                 กำลังดู
               </span>
             </DropdownMenuItem>

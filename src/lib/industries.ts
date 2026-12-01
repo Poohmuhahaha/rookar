@@ -1,6 +1,7 @@
 import type { DataQuality, DataType } from '@/types'
 
 export type IndustryId =
+  | 'agriculture'
   | 'logistics'
   | 'energy-fuel'
   | 'ev'
@@ -42,7 +43,64 @@ export interface IndustryProfile {
   }
 }
 
+export const ACTIVE_INDUSTRY_ID: IndustryId = 'agriculture'
+
 export const INDUSTRY_PROFILES: Record<IndustryId, IndustryProfile> = {
+  agriculture: {
+    id: 'agriculture',
+    label: 'เกษตรกรรม',
+    shortLabel: 'Agriculture',
+    labelEn: 'Agriculture',
+    description: 'พืชเศรษฐกิจ โรงงานแปรรูป และการส่งออกสินค้าเกษตร',
+    accent: '#16a34a',
+    focusPoints: [
+      'ต้นทุนปัจจัยการผลิตที่ต้องซื้อ ทั้งปุ๋ย เมล็ดพันธุ์ และน้ำ',
+      'พื้นที่เพาะปลูกและแหล่งรับซื้อของพืชหลัก',
+      'ราคาส่งออกและคู่ค้าหลัก เช่น กระเจี๊ยบ',
+      'ความเสี่ยงน้ำท่วมและสภาพอากาศจากข้อมูล GISTDA',
+    ],
+    sample: {
+      revenue: [
+        1_180_000, 1_120_000, 1_260_000, 1_340_000, 1_310_000, 1_460_000,
+        1_540_000, 1_500_000, 1_640_000, 1_760_000, 1_880_000, 2_040_000,
+      ],
+      profit: [
+        218_000, 203_000, 236_000, 252_000, 244_000, 276_000,
+        294_000, 286_000, 316_000, 342_000, 368_000, 402_000,
+      ],
+      priorYearGrowth: 0.28,
+      priorYearMarginDelta: 0.6,
+      costSplit: { materials: 54, labor: 26, expenses: 20 },
+      costLabels: {
+        materials: 'ปุ๋ย เมล็ดพันธุ์ และน้ำ',
+        labor: 'ค่าแรงเก็บเกี่ยวและคัดแยก',
+        expenses: 'ค่าขนส่งและแปรรูป',
+      },
+      costLabelsEn: {
+        materials: 'Fertilizer, seeds & water',
+        labor: 'Harvest and sorting wages',
+        expenses: 'Logistics & processing',
+      },
+      insight: {
+        title: 'ต้นทุนปัจจัยการผลิตและความเสี่ยงน้ำท่วมกระทบผลผลิต',
+        body: 'ต้นทุนปุ๋ยและเมล็ดพันธุ์คิดเป็น 54% ของต้นทุนรวม ขณะที่พื้นที่เพาะปลูกบางส่วนอยู่ในเขตเสี่ยงน้ำท่วม จึงควรวางแผนสำรองวัตถุดิบและติดตามราคาส่งออกอย่างใกล้ชิด',
+        action: 'ถาม AI ต่อ',
+        prompt: 'วิเคราะห์ต้นทุนปัจจัยการผลิต ความเสี่ยงน้ำท่วม และโอกาสส่งออกกระเจี๊ยบ',
+      },
+      sources: [
+        { name: 'ยอดขายพืชเศรษฐกิจรายแปลง', type: 'sales', typeLabel: 'ยอดขาย', rowCount: 312, quality: 'complete', fileName: 'agriculture_sales_2026.csv' },
+        { name: 'ต้นทุนปุ๋ยและเมล็ดพันธุ์', type: 'materials', typeLabel: 'ต้นทุนวัตถุดิบ', rowCount: 184, quality: 'partial', fileName: 'agriculture_inputs.csv' },
+        { name: 'ค่าแรงเก็บเกี่ยวและคัดแยก', type: 'labor', typeLabel: 'ค่าแรง', rowCount: 96, quality: 'complete', fileName: 'agriculture_harvest_payroll.csv' },
+        { name: 'ค่าขนส่งและแปรรูป', type: 'expenses', typeLabel: 'ค่าใช้จ่ายอื่น', rowCount: 68, quality: 'duplicate', fileName: 'agriculture_logistics_opex.csv' },
+      ],
+      quickPrompts: [
+        'มีพื้นที่ 25 ไร่ งบ 150,000 บาท ควรปลูกอะไรให้กำไร',
+        'กระเจี๊ยบส่งออกไปประเทศไหนและราคาเป็นอย่างไร',
+        'พื้นที่เพาะปลูกของเราเสี่ยงน้ำท่วมแค่ไหน',
+        'ต้นทุนปัจจัยการผลิตต่อไร่สูงขึ้นเท่าไร',
+      ],
+    },
+  },
   logistics: {
     id: 'logistics',
     label: 'โลจิสติกส์และขนส่ง',
@@ -374,6 +432,7 @@ export const INDUSTRY_PROFILES: Record<IndustryId, IndustryProfile> = {
 }
 
 export const FOCUS_INDUSTRIES: IndustryProfile[] = [
+  INDUSTRY_PROFILES.agriculture,
   INDUSTRY_PROFILES.logistics,
   INDUSTRY_PROFILES['energy-fuel'],
   INDUSTRY_PROFILES.ev,
@@ -389,6 +448,10 @@ export function normalizeIndustryId(value?: string | null): IndustryId {
 
 export function getIndustryProfile(value?: string | null): IndustryProfile {
   return INDUSTRY_PROFILES[normalizeIndustryId(value)]
+}
+
+export function isIndustryLocked(value?: string | null): boolean {
+  return Boolean(value) && value !== ACTIVE_INDUSTRY_ID
 }
 
 export function getIndustryChildren(id: IndustryId): IndustryProfile[] {

@@ -5,6 +5,11 @@ import { normalizeIndustryId, type IndustryId } from '../../src/lib/industries'
 type Classification = { id: IndustryId | null; confidence: number }
 
 const LEXICON: Record<IndustryId, string[]> = {
+  agriculture: [
+    'เกษตร', 'พืช', 'ไร่', 'นา', 'สวน', 'ปุ๋ย', 'เมล็ดพันธุ์', 'เก็บเกี่ยว', 'ผลผลิต',
+    'กระเจี๊ยบ', 'มันสำปะหลัง', 'ข้าวโพด', 'อ้อย', 'ยางพารา', 'แปลง', 'farm', 'crop',
+    'harvest', 'fertilizer', 'agriculture', 'plantation',
+  ],
   fnb: [
     'อาหาร', 'เครื่องดื่ม', 'กาแฟ', 'เมนู', 'ครัว', 'บาริสต้า', 'ร้านอาหาร', 'คาเฟ่',
     'เบเกอรี่', 'ของสด', 'วัตถุดิบ', 'เดลิเวอรี่', 'delivery', 'grab', 'lineman', 'robinhood',
@@ -35,10 +40,10 @@ const LEXICON: Record<IndustryId, string[]> = {
 }
 
 const TYPE_BOOSTS: Partial<Record<DataType, Partial<Record<IndustryId, number>>>> = {
-  labor: { healthcare: 1, 'quantum-security': 1, fnb: 0.5 },
-  materials: { 'energy-fuel': 1, ev: 1, logistics: 0.75, fnb: 0.5 },
-  expenses: { logistics: 1, 'energy-fuel': 0.75, ev: 0.5 },
-  sales: { fnb: 0.5 },
+  labor: { agriculture: 1, healthcare: 1, 'quantum-security': 1, fnb: 0.5 },
+  materials: { agriculture: 1, 'energy-fuel': 1, ev: 1, logistics: 0.75, fnb: 0.5 },
+  expenses: { agriculture: 0.5, logistics: 1, 'energy-fuel': 0.75, ev: 0.5 },
+  sales: { agriculture: 0.5, fnb: 0.5 },
 }
 
 export function classifyIndustry(

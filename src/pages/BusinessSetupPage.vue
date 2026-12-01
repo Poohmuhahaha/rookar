@@ -11,9 +11,11 @@ import {
   Fuel,
   HeartPulse,
   Lightbulb,
+  Lock,
   Rocket,
   ShieldCheck,
   Sparkles,
+  Sprout,
   Target,
   TrendingUp,
   Truck,
@@ -29,7 +31,9 @@ import TextField from '@/components/ui/TextField.vue'
 import ImportPage from '@/pages/ImportPage.vue'
 import { cn } from '@/lib/cn'
 import {
+  ACTIVE_INDUSTRY_ID,
   FOCUS_INDUSTRIES,
+  isIndustryLocked,
   normalizeIndustryId,
   type IndustryId,
 } from '@/lib/industries'
@@ -53,15 +57,18 @@ const loading = ref(false)
 const imported = ref(false)
 const errors = reactive<{ name?: string; type?: string; employees?: string; goals?: string }>({})
 
+const storedType = session?.business?.type ? normalizeIndustryId(session.business.type) : ''
+
 const form = reactive({
   name: session?.business?.name ?? '',
-  type: session?.business?.type ? normalizeIndustryId(session.business.type) : '',
+  type: storedType && !isIndustryLocked(storedType) ? storedType : ACTIVE_INDUSTRY_ID,
   employees: session?.business?.employees ?? '',
   revenueRange: session?.business?.revenueRange ?? '',
   goals: [...(session?.business?.goals ?? [])],
 })
 
 const industryIcons: Record<IndustryId, Component> = {
+  agriculture: Sprout,
   logistics: Truck,
   'energy-fuel': Fuel,
   ev: Zap,
@@ -79,6 +86,7 @@ const businessTypes = FOCUS_INDUSTRIES.map((industry) => {
     description: notes.length > 0 ? `${industry.description} · ${notes.join(' · ')}` : industry.description,
     icon: industryIcons[industry.id],
     parentId: industry.parentId,
+    locked: isIndustryLocked(industry.id),
   }
 })
 
@@ -95,7 +103,11 @@ function isGroupActive(type: BusinessType) {
   return form.type === type.value || type.children.some((child) => child.value === form.type)
 }
 
-function selectBusinessType(value: string) {
+function selectBusinessType(value: IndustryId) {
+  if (isIndustryLocked(value)) {
+    toast.info('อุตสาหกรรมนี้ถูกล็อก', 'ตอนนี้เปิดใช้งานเฉพาะ Agriculture')
+    return
+  }
   form.type = value
   errors.type = undefined
 }
@@ -304,10 +316,13 @@ async function skip() {
                   :key="type.value"
                   :class="
                     cn(
-                      'group h-full min-h-[112px] cursor-pointer overflow-hidden rounded-2xl text-left transition-all',
-                      isGroupActive(type) ? 'bg-black text-white' : 'bg-neutral-200 text-ink hover:bg-neutral-300/70',
+                      'group h-full min-h-[112px] overflow-hidden rounded-2xl text-left transition-all',
+                      isGroupActive(type) ? 'bg-black text-white' : 'bg-neutral-200 text-ink',
+                      type.locked ? 'cursor-not-allowed opacity-60' : 'cursor-pointer',
+                      !type.locked && !isGroupActive(type) ? 'hover:bg-neutral-300/70' : '',
                     )
                   "
+                  :aria-disabled="type.locked"
                   @click="selectBusinessType(type.value)"
                 >
                   <div class="flex h-full items-stretch">
@@ -330,7 +345,14 @@ async function skip() {
                       >
                         <span class="flex w-full items-center gap-2">
                           <span :class="cn('block text-[14.5px] font-semibold', isGroupActive(type) ? 'text-white' : 'text-ink')">{{ type.label }}</span>
-                          <Check v-if="form.type === type.value" class="ml-auto h-4 w-4 shrink-0 text-white" aria-hidden="true" />
+                          <span
+                            v-if="type.locked"
+                            class="ml-auto inline-flex shrink-0 items-center gap-1 rounded-full bg-white px-2 py-0.5 text-[10px] font-semibold text-muted"
+                          >
+                            <Lock class="h-3 w-3" aria-hidden="true" />
+                            ล็อก
+                          </span>
+                          <Check v-else-if="form.type === type.value" class="ml-auto h-4 w-4 shrink-0 text-white" aria-hidden="true" />
                         </span>
                         <span :class="cn('block text-[12.5px] leading-snug line-clamp-2', isGroupActive(type) ? 'text-neutral-300' : 'text-muted')">{{ type.description }}</span>
                       </button>
@@ -343,22 +365,26 @@ async function skip() {
                           v-for="child in type.children"
                           :key="child.value"
                           type="button"
+                          :disabled="child.locked"
                           :aria-pressed="form.type === child.value"
                           :class="
                             cn(
                               'inline-flex items-center gap-1.5 rounded-full px-2.5 py-1.5 text-[11.5px] font-semibold transition',
-                              form.type === child.value
-                                ? 'bg-white text-ink'
-                                : isGroupActive(type)
-                                  ? 'bg-white/10 text-white hover:bg-white/20'
-                                  : 'bg-white text-ink hover:bg-neutral-200',
+                              child.locked
+                                ? 'cursor-not-allowed bg-white text-muted'
+                                : form.type === child.value
+                                  ? 'bg-white text-ink'
+                                  : isGroupActive(type)
+                                    ? 'bg-white/10 text-white hover:bg-white/20'
+                                    : 'bg-white text-ink hover:bg-neutral-200',
                             )
                           "
                           @click.stop="selectBusinessType(child.value)"
                         >
                           <component :is="child.icon" class="h-3.5 w-3.5" aria-hidden="true" />
                           {{ child.shortLabel }}
-                          <Check v-if="form.type === child.value" class="h-3.5 w-3.5" aria-hidden="true" />
+                          <Lock v-if="child.locked" class="h-3.5 w-3.5" aria-hidden="true" />
+                          <Check v-else-if="form.type === child.value" class="h-3.5 w-3.5" aria-hidden="true" />
                         </button>
                       </div>
                     </div>

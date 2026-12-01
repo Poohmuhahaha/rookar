@@ -1,9 +1,9 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, reactive } from 'vue'
 import type { Component } from 'vue'
 import { useRouter } from '@tanstack/vue-router'
 import { useQuery, useQueryClient } from '@tanstack/vue-query'
-import { ArrowDownRight, ArrowRight, ArrowUpRight, Check, ChevronDown, Coffee, Fuel, HeartPulse, Minus, ShieldCheck, Sparkles, Target, Truck, Zap } from '@lucide/vue'
+import { ArrowDownRight, ArrowRight, ArrowUpRight, Check, ChevronDown, Coffee, Fuel, HeartPulse, Lock, Minus, ShieldCheck, Sparkles, Sprout, Target, Truck, Zap } from '@lucide/vue'
 import {
   DropdownMenuContent,
   DropdownMenuItem,
@@ -15,6 +15,8 @@ import {
 import PageHeader from '@/components/ui/PageHeader.vue'
 import AppBadge from '@/components/ui/AppBadge.vue'
 import AppButton from '@/components/ui/AppButton.vue'
+import SelectField from '@/components/ui/SelectField.vue'
+import TextField from '@/components/ui/TextField.vue'
 import MarketBenchmarkCard from '@/components/features/MarketBenchmarkCard.vue'
 import { getIndustryEconomics, getMacroBenchmark } from '@/lib/macroApi'
 import { locale } from '@/lib/i18n'
@@ -22,6 +24,7 @@ import { formatMacroPeriod } from '@/lib/macroFormat'
 import {
   FOCUS_INDUSTRIES,
   getIndustryProfile,
+  isIndustryLocked,
   type IndustryId,
 } from '@/lib/industries'
 import { industryFocus, setIndustryFocus } from '@/lib/industryFocus'
@@ -33,8 +36,67 @@ const toast = useToast()
 
 const selectedProfile = computed(() => getIndustryProfile(industryFocus.value))
 
+const planForm = reactive({
+  area: '',
+  budget: '',
+  labor: '',
+  water: 'sufficient',
+  location: '',
+  season: 'now',
+})
+
+const waterOptions = [
+  { value: 'sufficient', label: 'เพียงพอตลอดปี' },
+  { value: 'seasonal', label: 'เฉพาะฤดูฝน' },
+  { value: 'limited', label: 'จำกัด/ต้องสูบน้ำ' },
+]
+
+const seasonOptions = [
+  { value: 'now', label: 'เริ่มตอนนี้' },
+  { value: 'rainy', label: 'ฤดูฝน' },
+  { value: 'dry', label: 'ฤดูแล้ง' },
+  { value: 'flexible', label: 'ยืดหยุ่นได้' },
+]
+
+function planText(value: unknown) {
+  return String(value ?? '').trim()
+}
+
+const canPlan = computed(() => planText(planForm.area).length > 0 || planText(planForm.budget).length > 0)
+
+function askPlantingPlan() {
+  if (!canPlan.value) {
+    toast.info('ระบุพื้นที่หรืองบลงทุนก่อนครับ', 'อย่างน้อยหนึ่งช่องเพื่อให้ AI วางแผนปลูกได้')
+    return
+  }
+  const waterLabel = waterOptions.find((option) => option.value === planForm.water)?.label ?? planForm.water
+  const seasonLabel = seasonOptions.find((option) => option.value === planForm.season)?.label ?? planForm.season
+  const area = planText(planForm.area)
+  const budget = planText(planForm.budget)
+  const labor = planText(planForm.labor)
+  const location = planText(planForm.location)
+  const details = [
+    area ? `พื้นที่ ${area} ไร่` : null,
+    budget ? `งบลงทุน ${budget} บาท` : null,
+    labor ? `แรงงาน ${labor} คน` : null,
+    `แหล่งน้ำ ${waterLabel}`,
+    location ? `ทำเล ${location}` : null,
+    `ช่วงปลูก ${seasonLabel}`,
+  ].filter(Boolean)
+
+  const prompt = [
+    'ช่วยวางแผนการเพาะปลูกให้ทำกำไรจากทรัพยากรที่มี:',
+    ...details.map((detail) => `- ${detail}`),
+    '',
+    'วิเคราะห์ว่าควรปลูกพืชอะไรหรือปลูกแบบใด ต้นทุนต่อไร่ ผลผลิตต่อไร่ ราคาขายหรือราคาส่งออก กำไรที่คาดหวัง และความเสี่ยง เช่น น้ำท่วมหรือราคาตกต่ำ พร้อมแผนลงมือ 30/60/90 วัน',
+  ].join('\n')
+
+  askPrompt(prompt)
+}
+
 
 const industryIcons: Record<IndustryId, Component> = {
+  agriculture: Sprout,
   logistics: Truck,
   'energy-fuel': Fuel,
   ev: Zap,
@@ -137,6 +199,10 @@ function askIndicator(indicator: {
 }
 
 async function selectIndustry(industryId: IndustryId) {
+  if (isIndustryLocked(industryId)) {
+    toast.info('อุตสาหกรรมนี้ถูกล็อก', 'ตอนนี้เปิดใช้งานเฉพาะ Agriculture')
+    return
+  }
   if (industryFocus.value === industryId) return
   setIndustryFocus(industryId)
   await queryClient.invalidateQueries({ queryKey: ['dashboard'] })
@@ -186,8 +252,12 @@ function askIndustry() {
             <DropdownMenuItem
               v-for="industry in FOCUS_INDUSTRIES"
               :key="industry.id"
+              :disabled="isIndustryLocked(industry.id)"
               :class="[
-                'flex cursor-pointer select-none items-center gap-2 rounded-xl px-3 py-2.5 text-[12px] font-medium text-ink outline-none transition data-[highlighted]:bg-neutral-100',
+                'flex select-none items-center gap-2 rounded-xl px-3 py-2.5 text-[12px] font-medium outline-none transition',
+                isIndustryLocked(industry.id)
+                  ? 'cursor-not-allowed text-muted'
+                  : 'cursor-pointer text-ink data-[highlighted]:bg-neutral-100',
                 industry.parentId ? 'pl-8' : '',
               ]"
               @select="selectIndustry(industry.id)"
@@ -196,12 +266,19 @@ function askIndustry() {
               <component :is="industryIcons[industry.id]" class="h-4 w-4 shrink-0 text-muted" aria-hidden="true" />
               <span class="flex-1">{{ industry.label }}</span>
               <span
-                v-if="industry.priority"
+                v-if="isIndustryLocked(industry.id)"
+                class="inline-flex items-center gap-1 rounded-full bg-black/[0.06] px-1.5 py-0.5 text-[9px] font-semibold text-muted"
+              >
+                <Lock class="h-2.5 w-2.5" aria-hidden="true" />
+                ล็อก
+              </span>
+              <span
+                v-else-if="industry.priority"
                 class="inline-flex items-center justify-center rounded-full bg-amber-100 px-1.5 py-0.5 text-[9px] font-bold text-amber-800"
               >
                 ขายก่อน
               </span>
-              <Check v-if="industryFocus === industry.id" class="h-4 w-4 shrink-0 text-ink" aria-hidden="true" />
+              <Check v-if="!isIndustryLocked(industry.id) && industryFocus === industry.id" class="h-4 w-4 shrink-0 text-ink" aria-hidden="true" />
             </DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenuPortal>
@@ -378,6 +455,83 @@ function askIndustry() {
       </div>
     </article>
   </div>
+
+  <article
+    v-if="selectedProfile.id === 'agriculture'"
+    class="mt-5 overflow-hidden rounded-3xl bg-[#e4e4e7] p-4 sm:p-5"
+  >
+    <div class="relative z-10">
+      <div class="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+        <div>
+          <p class="text-[10.5px] font-semibold uppercase tracking-wide text-muted">วางแผนการเพาะปลูก</p>
+          <h2 class="mt-1 text-xl font-bold tracking-tight text-ink sm:text-2xl">
+            มีพื้นที่เท่านี้ ควรปลูกอะไรให้กำไร?
+          </h2>
+          <p class="mt-1.5 max-w-2xl text-[13px] leading-relaxed text-muted">
+            บอกพื้นที่ งบลงทุน และทรัพยากรที่มี AI จะช่วยเลือกพืช จัดสรรพื้นที่ และประเมินต้นทุน–กำไรต่อไร่ให้
+          </p>
+        </div>
+        <AppBadge tone="success" class="!h-auto !w-auto min-w-0 shrink-0 px-3 py-1">
+          Agriculture Planner
+        </AppBadge>
+      </div>
+
+      <div class="mt-5 grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
+        <TextField
+          v-model="planForm.area"
+          label="พื้นที่ (ไร่)"
+          type="number"
+          inputmode="decimal"
+          placeholder="เช่น 25"
+          surface
+        />
+        <TextField
+          v-model="planForm.budget"
+          label="งบลงทุน (บาท)"
+          type="number"
+          inputmode="numeric"
+          placeholder="เช่น 150000"
+          surface
+        />
+        <TextField
+          v-model="planForm.labor"
+          label="แรงงานที่มี (คน)"
+          type="number"
+          inputmode="numeric"
+          placeholder="เช่น 3"
+          surface
+        />
+        <SelectField v-model="planForm.water" label="แหล่งน้ำ" :options="waterOptions" surface />
+      </div>
+
+      <div class="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
+        <TextField
+          v-model="planForm.location"
+          label="ทำเล/จังหวัด"
+          placeholder="เช่น นครสวรรค์"
+          surface
+        />
+        <SelectField v-model="planForm.season" label="ช่วงปลูก" :options="seasonOptions" surface />
+      </div>
+
+      <div class="mt-4 flex flex-col gap-3 rounded-2xl bg-white px-4 py-3.5 sm:flex-row sm:items-center sm:justify-between">
+        <div class="flex flex-wrap items-center gap-1.5 text-[10.5px] font-medium text-muted">
+          <span class="rounded-full bg-neutral-100 px-2.5 py-1">พืชที่แนะนำ</span>
+          <span class="rounded-full bg-neutral-100 px-2.5 py-1">ต้นทุน–กำไรต่อไร่</span>
+          <span class="rounded-full bg-neutral-100 px-2.5 py-1">แผน 30/60/90 วัน</span>
+        </div>
+        <AppButton class="shrink-0" @click="askPlantingPlan">
+          <template #left>
+            <Sprout class="h-4 w-4" aria-hidden="true" />
+          </template>
+          วางแผนปลูกกับ AI
+          <template #right>
+            <ArrowRight class="h-4 w-4" aria-hidden="true" />
+          </template>
+        </AppButton>
+      </div>
+    </div>
+  </article>
 
   <p class="mt-5 px-4 py-3 text-center text-[11px] leading-relaxed text-muted">
     ข้อมูลมหภาคเป็นข้อมูลจริงจาก IMF WEO, World Bank และ NSO ตามแหล่งที่พร้อมใช้งาน · ข้อมูลธุรกิจแยกตามอุตสาหกรรมที่เลือก
