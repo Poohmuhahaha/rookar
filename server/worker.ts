@@ -3,7 +3,6 @@ import { createD1SqlClient, type D1DatabaseLike } from './db'
 import { setMediaStore } from './media'
 import { R2MediaStore, type R2BucketLike } from './media/r2'
 import { cleanupMedia } from './services/media'
-import { runDueRoutines } from './services/automations'
 import { executeChatRun } from './services/chatRuns'
 import { setRuntime, type RuntimeConfig } from './runtime'
 
@@ -97,7 +96,6 @@ export default {
     const url = new URL(env.APP_URL ?? 'https://rookar.local')
     setRuntime(createD1SqlClient(env.DB), runtimeConfig(env, url))
     if (env.MEDIA) setMediaStore(new R2MediaStore(env.MEDIA))
-    await cleanupMedia()
-    await runDueRoutines()
+    await cleanupMedia().catch((error) => console.error('[scheduled] media cleanup failed', error))
   },
 }

@@ -485,6 +485,10 @@ watch(
       else openChatPicker()
     } else if (pendingChat === 'new') {
       startNewChat(false)
+    } else if (history.value.length > 0) {
+      const latest = history.value[0]
+      selectConversation(latest)
+      void router.navigate({ to: '/app/assistant', search: { chat: latest.id }, replace: true })
     } else {
       startNewChat(false)
     }

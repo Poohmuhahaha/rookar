@@ -351,14 +351,13 @@ export async function runRoutine(userId: string, routineId: string): Promise<Rou
   return runRoutineInternal(routine, 'manual')
 }
 
-export async function runDueRoutines(now = new Date()): Promise<number> {
-  const rows = await db
-    .query<RoutineRow>(
-      `SELECT * FROM routines
+export async function runDueRoutines(now = new Date(), userId?: string): Promise<number> {
+  const query = `SELECT * FROM routines
        WHERE enabled = 1 AND next_run_at IS NOT NULL AND next_run_at <= ?
-       ORDER BY next_run_at ASC LIMIT 20`,
-    )
-    .all(now.toISOString())
+       ${userId ? 'AND user_id = ?' : ''}
+       ORDER BY next_run_at ASC LIMIT 20`
+  const params = userId ? [now.toISOString(), userId] : [now.toISOString()]
+  const rows = await db.query<RoutineRow>(query).all(...params)
   let count = 0
   for (const routine of rows) {
     const claimedNext = routine.enabled ? nextRunAt(routine.schedule, routine.time_of_day, routine.weekday, now) : null

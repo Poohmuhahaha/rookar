@@ -8,6 +8,7 @@ import {
   listNotifications,
   markAllNotificationsRead,
   markNotificationRead,
+  runDueRoutines,
   runRoutine,
   updateRoutine,
 } from '../services/automations'
@@ -15,12 +16,25 @@ import type { AppEnv } from '../types'
 
 export const automationRoutes = new Hono<AppEnv>()
 
+let lastRoutineSweep = 0
+
 function errorResponse(c: { json: (body: unknown, status?: number) => Response }, error: unknown) {
   if (error instanceof AutomationError) return c.json({ error: error.message }, error.status as 400 | 404 | 409 | 429 | 500)
   throw error
 }
 
-automationRoutes.get('/', async (c) => c.json(await automationOverview(c.get('user').id)))
+automationRoutes.get('/', async (c) => {
+  if (Date.now() - lastRoutineSweep > 60_000) {
+    lastRoutineSweep = Date.now()
+    const sweep = runDueRoutines(new Date(), c.get('user').id).catch((error) => console.error('[automations] catch-up failed', error))
+    try {
+      c.executionCtx.waitUntil(sweep)
+    } catch {
+      void sweep
+    }
+  }
+  return c.json(await automationOverview(c.get('user').id))
+})
 
 automationRoutes.post('/routines', async (c) => {
   const body = await c.req.json().catch(() => null) as Record<string, unknown> | null

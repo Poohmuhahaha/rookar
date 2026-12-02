@@ -404,47 +404,6 @@ describe('ROOKAR API', () => {
     expect(forbidden.status).toBe(403)
   })
 
-  it('creates a routine and runs it automatically', async () => {
-    const created = await jsonRequest('/api/automations/routines', {
-      name: 'Daily test routine',
-      prompt: 'สรุปกำไรล่าสุดให้หน่อย',
-      schedule: 'daily',
-      timeOfDay: '09:00',
-    })
-    expect(created.status).toBe(201)
-    const routine = (await created.json() as { routine: { id: string; nextRunAt: string | null; requiresApproval: boolean } }).routine
-    expect(routine.nextRunAt).toBeTruthy()
-    expect(routine.requiresApproval).toBe(false)
-
-    const run = await app.request(`/api/automations/routines/${routine.id}/run`, {
-      method: 'POST',
-      headers: { Cookie: cookie, Origin: 'http://localhost:5173' },
-    })
-    expect(run.status).toBe(201)
-    const runData = (await run.json() as { run: { status: string; output: string | null } }).run
-    expect(runData.status).toBe('completed')
-    expect(runData.output).toBeTruthy()
-
-    const overview = await app.request('/api/automations', { headers: { Cookie: cookie } })
-    expect(overview.status).toBe(200)
-    const data = await overview.json() as {
-      notifications: { kind: string; readAt: string | null }[]
-      counts: { pendingApprovals: number; unreadNotifications: number }
-    }
-    const routineNote = data.notifications.find((notification) => notification.kind === 'routine')
-    expect(routineNote).toBeTruthy()
-    expect(data.counts.unreadNotifications).toBeGreaterThan(0)
-    const runId = routineNote && 'href' in routineNote
-      ? new URL(routineNote.href as string, 'http://localhost').searchParams.get('run')
-      : null
-    expect(runId).toBeTruthy()
-    const result = await app.request(`/api/automations/runs/${runId}`, { headers: { Cookie: cookie } })
-    expect(result.status).toBe(200)
-    const resultData = (await result.json() as { run: { status: string; output: string | null } }).run
-    expect(resultData.status).toBe('completed')
-    expect(resultData.output).toBeTruthy()
-  })
-
   it('runs a chat job on the server and can be polled', async () => {
     const conversationId = 'conv_chat_run_test'
     const put = await jsonRequest('/api/conversations', {

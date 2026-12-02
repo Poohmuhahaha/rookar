@@ -24,7 +24,6 @@ const SettingsPage = lazyRouteComponent(() => import('@/pages/SettingsPage.vue')
 const DataSourcesPage = lazyRouteComponent(() => import('@/pages/DataSourcesPage.vue'))
 const ImportPage = lazyRouteComponent(() => import('@/pages/ImportPage.vue'))
 const AssistantPage = lazyRouteComponent(() => import('@/pages/AssistantPage.vue'))
-const AutomationsPage = lazyRouteComponent(() => import('@/pages/AutomationsPage.vue'))
 const DataDetailPage = lazyRouteComponent(() => import('@/pages/DataDetailPage.vue'))
 const LandingPage = lazyRouteComponent(() => import('@/pages/LandingPage.vue'))
 const PolicyPage = lazyRouteComponent(() => import('@/pages/PolicyPage.vue'))
@@ -141,13 +140,12 @@ const settingsRoute = createRoute({
   component: SettingsPage,
 })
 
-const automationsRoute = createRoute({
+const automationsRedirectRoute = createRoute({
   getParentRoute: () => appLayoutRoute,
   path: '/automations',
-  validateSearch: (search: Record<string, unknown>): { tab?: string } => ({
-    tab: typeof search.tab === 'string' ? search.tab : undefined,
-  }),
-  component: AutomationsPage,
+  beforeLoad: () => {
+    throw redirect({ to: '/app/assistant' })
+  },
 })
 
 const dataSourcesRoute = createRoute({
@@ -205,7 +203,7 @@ const routeTree = rootRoute.addChildren([
     dashboardRoute,
     industryRoute,
     settingsRoute,
-    automationsRoute,
+    automationsRedirectRoute,
     dataSourcesRoute,
     dataDetailRoute,
     importRoute,
