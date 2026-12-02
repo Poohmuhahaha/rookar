@@ -31,9 +31,12 @@ const emit = defineEmits<{
 const search = ref('')
 
 const filtered = computed(() => {
+  const sorted = [...props.conversations].sort(
+    (a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime(),
+  )
   const query = search.value.trim().toLowerCase()
-  if (!query) return props.conversations
-  return props.conversations.filter(
+  if (!query) return sorted
+  return sorted.filter(
     (conversation) =>
       markdownToPlainText(conversation.title).toLowerCase().includes(query) ||
       markdownToPlainText(conversation.preview).toLowerCase().includes(query),

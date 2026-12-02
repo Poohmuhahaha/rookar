@@ -5,9 +5,18 @@ type Row = { data_json: string; updated_at: string }
 
 export async function getConversations(userId: string): Promise<Conversation[]> {
   const rows = await db
-    .query<Row>('SELECT data_json FROM conversations WHERE user_id = ? ORDER BY updated_at DESC')
+    .query<Row>('SELECT data_json FROM conversations WHERE user_id = ?')
     .all(userId)
-  return rows.map((row) => JSON.parse(row.data_json) as Conversation)
+  return rows
+    .map((row) => {
+      try {
+        return JSON.parse(row.data_json) as Conversation
+      } catch {
+        return null
+      }
+    })
+    .filter((conversation): conversation is Conversation => Boolean(conversation))
+    .sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime())
 }
 
 export async function saveConversations(userId: string, conversations: Conversation[]) {

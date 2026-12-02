@@ -66,9 +66,14 @@ const toast = useToast()
 const session = getSession()
 const industryProfile = getIndustryProfile(industryFocus.value)
 
-const { data: conversationData, isPending: historyPending } = useQuery({
+const {
+  data: conversationData,
+  isPending: historyPending,
+  isFetchedAfterMount,
+} = useQuery({
   queryKey: ['conversations'],
   queryFn: getConversations,
+  refetchOnMount: 'always',
 })
 
 const { data: sources } = useQuery({
@@ -432,7 +437,7 @@ const quickPrompts = computed(() => {
   return profile.sample.quickPrompts
 })
 
-async function resumeActiveRuns() {
+async function resumeActiveRuns(): Promise<string | null> {
   const runs = await listActiveChatRuns().catch(() => [])
   const activeConversationIds = new Set(runs.map((run) => run.conversationId))
   for (const conversation of history.value) {
@@ -459,21 +464,24 @@ async function resumeActiveRuns() {
       },
     })
   }
+  return runs[0]?.conversationId ?? null
 }
 
 watch(
-  conversationData,
-  (data) => {
-    if (!data || initialized.value) return
+  [conversationData, isFetchedAfterMount],
+  async ([data, fetchedAfterMount]) => {
+    if (!data || !fetchedAfterMount || initialized.value) return
     initialized.value = true
-    history.value = data.map((conversation) => ({
-      ...conversation,
-      messages: conversation.messages.map((message) => ({
-        ...message,
-        citations: message.citations?.map((citation) => ({ ...citation })),
-      })),
-    }))
-    void resumeActiveRuns()
+    history.value = data
+      .map((conversation) => ({
+        ...conversation,
+        messages: conversation.messages.map((message) => ({
+          ...message,
+          citations: message.citations?.map((citation) => ({ ...citation })),
+        })),
+      }))
+      .sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime())
+    const activeRunConversationId = await resumeActiveRuns()
 
     const pendingPrompt = routeSearch.value.prompt
     const pendingChat = routeSearch.value.chat
@@ -485,12 +493,17 @@ watch(
       else openChatPicker()
     } else if (pendingChat === 'new') {
       startNewChat(false)
-    } else if (history.value.length > 0) {
-      const latest = history.value[0]
-      selectConversation(latest)
-      void router.navigate({ to: '/app/assistant', search: { chat: latest.id }, replace: true })
     } else {
-      startNewChat(false)
+      const activeConversation = activeRunConversationId
+        ? history.value.find((item) => item.id === activeRunConversationId)
+        : null
+      const target = activeConversation ?? history.value[0]
+      if (target) {
+        selectConversation(target)
+        void router.navigate({ to: '/app/assistant', search: { chat: target.id }, replace: true })
+      } else {
+        startNewChat(false)
+      }
     }
   },
   { immediate: true },
@@ -827,6 +840,8 @@ async function send(rawQuestion: string) {
   if (agents.length > 1) setConversationAgents(conversation, agents)
   else setConversationAgent(conversation, agents[0])
   messages.value = conversation.messages
+  conversation.updatedAt = new Date().toISOString()
+  history.value.sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime())
 
   const conversationId = conversation.id
   void router.navigate({ to: '/app/assistant', search: { chat: conversationId }, replace: true })
