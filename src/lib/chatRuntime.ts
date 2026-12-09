@@ -1,4 +1,4 @@
-import { reactive } from 'vue'
+import { reactive, toRaw } from 'vue'
 import { createMessage, saveConversations, streamAiReply } from './mockApi'
 import { cancelChatRun, getChatRun, startChatRun } from './chatRuns'
 import { industryFocus } from './industryFocus'
@@ -208,7 +208,7 @@ function startLegacyConversationRun(options: StartRunOptions): boolean {
       }
       updateConversationPreview(conversation)
       saveConversations(history)
-      if (activeRuns.get(conversation.id) === run) activeRuns.delete(conversation.id)
+      if (toRaw(activeRuns.get(conversation.id)) === run) activeRuns.delete(conversation.id)
       options.onDone?.()
     }
   })()
@@ -312,14 +312,15 @@ export function startConversationRun(options: StartRunOptions): boolean {
           lastChangeAt = Date.now()
           run.lastActivityAt = Date.now()
         }
-        if (state.status === 'completed' || state.status === 'failed' || state.status === 'cancelled') break
+        const allMessagesDone = state.messages.length > 0 && state.messages.every((m) => !m.streaming && (m.content.trim().length > 0 || Boolean(m.error)))
+        if (allMessagesDone || state.status === 'completed' || state.status === 'failed' || state.status === 'cancelled') break
         if (state.status === 'queued' && Date.now() - queuedAt > 15_000) {
           throw new Error('Background worker ยังไม่เริ่มทำงาน — กรุณาตรวจสอบ CHAT_RUNS binding')
         }
         if (Date.now() - lastChangeAt > 3 * 60 * 1000) {
           throw new Error('งานเบื้องหลังใช้เวลานานเกินไปหรือหยุดกลางทาง กรุณาลองถามอีกครั้ง')
         }
-        await wait(900)
+        await wait(250)
       }
       if (run.stopRequested && !run.detached) {
         for (const message of assistants) {
@@ -341,12 +342,12 @@ export function startConversationRun(options: StartRunOptions): boolean {
         })
       }
     } finally {
+      if (toRaw(activeRuns.get(conversation.id)) === run) activeRuns.delete(conversation.id)
       if (!run.detached) {
         for (const assistant of assistants) assistant.streaming = false
         updateConversationPreview(conversation)
         await saveConversations(history)
       }
-      if (activeRuns.get(conversation.id) === run) activeRuns.delete(conversation.id)
       options.onDone?.()
     }
   })()
@@ -418,11 +419,12 @@ export function resumeConversationRun(options: {
           lastChangeAt = Date.now()
           run.lastActivityAt = Date.now()
         }
-        if (state.status === 'completed' || state.status === 'failed' || state.status === 'cancelled') break
+        const allMessagesDone = state.messages.length > 0 && state.messages.every((m) => !m.streaming && (m.content.trim().length > 0 || Boolean(m.error)))
+        if (allMessagesDone || state.status === 'completed' || state.status === 'failed' || state.status === 'cancelled') break
         if (Date.now() - lastChangeAt > 3 * 60 * 1000) {
           throw new Error('งานเบื้องหลังใช้เวลานานเกินไปหรือหยุดกลางทาง')
         }
-        await wait(900)
+        await wait(250)
       }
     } catch (error) {
       pushToast('ไม่สามารถติดตามงาน background', {
@@ -430,6 +432,7 @@ export function resumeConversationRun(options: {
         tone: 'error',
       })
     } finally {
+      if (toRaw(activeRuns.get(conversation.id)) === run) activeRuns.delete(conversation.id)
       for (const message of conversation.messages) {
         if (message.streaming && message.role === 'assistant') {
           message.streaming = false
@@ -438,7 +441,6 @@ export function resumeConversationRun(options: {
       }
       updateConversationPreview(conversation)
       await saveConversations(history)
-      if (activeRuns.get(conversation.id) === run) activeRuns.delete(conversation.id)
       options.onDone?.()
     }
   })()

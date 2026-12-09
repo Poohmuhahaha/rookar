@@ -876,7 +876,10 @@ async function send(rawQuestion: string) {
     },
     onDone: () => {
       void queryClient.invalidateQueries({ queryKey: ['conversations'] })
-      if (activeId.value === conversationId) scrollToBottomSoon()
+      if (activeId.value === conversationId) {
+        scrollToBottomSoon()
+        void nextTick(() => composerEl.value?.focus())
+      }
     },
   })
   if (!started) {
@@ -955,7 +958,10 @@ async function regenerateFromUserIndex(index: number) {
     },
     onDone: () => {
       void queryClient.invalidateQueries({ queryKey: ['conversations'] })
-      if (activeId.value === conversationId) scrollToBottomSoon()
+      if (activeId.value === conversationId) {
+        scrollToBottomSoon()
+        void nextTick(() => composerEl.value?.focus())
+      }
     },
   })
 }
@@ -1062,6 +1068,12 @@ function toggleVoiceInput() {
 function handleKeydown(event: KeyboardEvent) {
   if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
     event.preventDefault()
+    if (isStreaming.value) {
+      if (composer.value.trim()) {
+        toast.info('กำลังสรุปคำตอบก่อนหน้า', 'รอสักครู่แล้วกดส่งอีกครั้งได้เลยครับ')
+      }
+      return
+    }
     void send(composer.value)
   }
 }
@@ -1353,7 +1365,7 @@ async function copyMessage(text: string) {
               v-model="composer"
               rows="1"
               maxlength="1000"
-              :disabled="!activeAgentUsable || isStreaming || isPlanning"
+              :disabled="!activeAgentUsable || isPlanning"
               :placeholder="activeAgent ? '✦ ถามเกี่ยวกับยอดขาย ต้นทุน หรือสั่งให้ AI วิเคราะห์...' : 'เลือก Agent ก่อนเริ่มพิมพ์…'"
               class="max-h-[132px] min-h-[32px] flex-1 resize-none bg-transparent py-0.5 text-[13.5px] leading-relaxed text-ink placeholder:text-muted/65 focus:outline-none disabled:cursor-not-allowed"
               aria-label="คำถามถึง AI"
@@ -1384,7 +1396,7 @@ async function copyMessage(text: string) {
             <button
               type="button"
               class="inline-flex h-8.5 w-8.5 shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-full bg-white text-[11.5px] font-medium text-ink-soft transition hover:bg-neutral-100 hover:text-ink focus-visible:bg-neutral-100 focus-visible:text-ink disabled:pointer-events-none disabled:opacity-45 sm:w-auto sm:justify-start sm:px-3.5"
-              :disabled="!activeAgentUsable || isStreaming || isPlanning || imageUploading"
+              :disabled="!activeAgentUsable || isPlanning || imageUploading"
               aria-label="แนบไฟล์หรือรูปภาพ"
               @click="pickFile"
             >

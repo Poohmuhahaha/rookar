@@ -108,53 +108,64 @@ async function* streamCompletion(
     const decoder = new TextDecoder()
     const calls = new Map<number, ToolCall>()
     let buffer = ''
+    let streamDone = false
 
-    while (true) {
-      const { value, done } = await reader.read()
-      if (done) break
-      buffer += decoder.decode(value, { stream: true })
-      const lines = buffer.split('\n')
-      buffer = lines.pop() ?? ''
+    try {
+      while (!streamDone) {
+        const { value, done } = await reader.read()
+        if (done) break
+        buffer += decoder.decode(value, { stream: true })
+        const lines = buffer.split('\n')
+        buffer = lines.pop() ?? ''
 
-      for (const rawLine of lines) {
-        const line = rawLine.trim()
-        if (!line.startsWith('data:')) continue
-        const payload = line.slice(5).trim()
-        if (!payload || payload === '[DONE]') continue
-        let parsed: {
-          error?: { message?: string }
-          choices?: {
-            delta?: {
-              content?: string
-              tool_calls?: {
-                index?: number
-                id?: string
-                function?: { name?: string; arguments?: string }
-              }[]
+        for (const rawLine of lines) {
+          const line = rawLine.trim()
+          if (!line.startsWith('data:')) continue
+          const payload = line.slice(5).trim()
+          if (!payload) continue
+          if (payload === '[DONE]') {
+            streamDone = true
+            break
+          }
+          let parsed: {
+            error?: { message?: string }
+            choices?: {
+              delta?: {
+                content?: string
+                tool_calls?: {
+                  index?: number
+                  id?: string
+                  function?: { name?: string; arguments?: string }
+                }[]
+              }
+              finish_reason?: string | null
+            }[]
+          }
+          try {
+            parsed = JSON.parse(payload) as typeof parsed
+          } catch {
+            continue
+          }
+          if (parsed.error?.message) throw new Error(parsed.error.message)
+          const delta = parsed.choices?.[0]?.delta
+          if (typeof delta?.content === 'string' && delta.content) {
+            yield { type: 'token', value: delta.content }
+          }
+          if (Array.isArray(delta?.tool_calls)) {
+            for (const fragment of delta.tool_calls) {
+              const index = fragment.index ?? 0
+              const current = calls.get(index) ?? { id: '', name: '', arguments: '' }
+              if (fragment.id) current.id = fragment.id
+              if (fragment.function?.name) current.name = fragment.function.name
+              if (fragment.function?.arguments) current.arguments += fragment.function.arguments
+              calls.set(index, current)
             }
-            finish_reason?: string | null
-          }[]
-        }
-        try {
-          parsed = JSON.parse(payload) as typeof parsed
-        } catch {
-          continue
-        }
-        if (parsed.error?.message) throw new Error(parsed.error.message)
-        const delta = parsed.choices?.[0]?.delta
-        if (typeof delta?.content === 'string' && delta.content) {
-          yield { type: 'token', value: delta.content }
-        }
-        if (Array.isArray(delta?.tool_calls)) {
-          for (const fragment of delta.tool_calls) {
-            const index = fragment.index ?? 0
-            const current = calls.get(index) ?? { id: '', name: '', arguments: '' }
-            if (fragment.id) current.id = fragment.id
-            if (fragment.function?.name) current.name = fragment.function.name
-            if (fragment.function?.arguments) current.arguments += fragment.function.arguments
-            calls.set(index, current)
           }
         }
+      }
+    } finally {
+      if (streamDone) {
+        void reader.cancel().catch(() => undefined)
       }
     }
 

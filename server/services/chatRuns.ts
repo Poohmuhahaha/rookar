@@ -313,7 +313,9 @@ export async function executeChatRun(runId: string): Promise<void> {
       const usage = await runOne(runId, row.user_id, payload, agent, index, messages, controller)
       inputTokens += usage.inputTokens
       outputTokens += usage.outputTokens
-      await updateRun(runId, 'running', messages)
+      if (index < payload.agents.length - 1) {
+        await updateRun(runId, 'running', messages)
+      }
     }
     for (const message of messages) message.streaming = false
     if (controller.signal.aborted) {
